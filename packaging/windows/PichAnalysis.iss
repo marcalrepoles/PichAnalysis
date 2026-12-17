@@ -43,8 +43,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\PichAnalysis"; Filename: "{app}\PichAnalysis.exe"; IconFilename: "{app}\PichAnalysis.exe"
-Name: "{autodesktop}\PichAnalysis"; Filename: "{app}\PichAnalysis.exe"; IconFilename: "{app}\PichAnalysis.exe"; Tasks: desktopicon
+Name: "{autoprograms}\PichAnalysis"; Filename: "{app}\PichAnalysis.exe"; WorkingDir: "{app}"; IconFilename: "{app}\PichAnalysis.exe"; IconIndex: 0
+Name: "{autodesktop}\PichAnalysis"; Filename: "{app}\PichAnalysis.exe"; WorkingDir: "{app}"; IconFilename: "{app}\_internal\branding\icon.ico"; IconIndex: 0; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\PichAnalysis.exe"; Description: "Launch PichAnalysis"; Flags: nowait postinstall skipifsilent

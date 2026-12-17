@@ -78,6 +78,11 @@ def verify(bundle: Path, output: Path, *, missing_r: bool = True) -> dict:
                 raise AssertionError(f"Packaged smoke failed: {detail}")
             if not detail["preflight"]["resources"] or not detail["preflight"]["python"]:
                 raise AssertionError(f"Packaged resource/import preflight failed: {detail}")
+            if detail.get("version") != "0.2.0" or not all(detail.get(key) for key in (
+                    "biological_context_loaded", "experiment_comparison_loaded",
+                    "functional_comparison_loaded", "functional_comparison_fixture",
+                    "report_html", "report_pdf")):
+                raise AssertionError(f"0.2.0 module or report smoke failed: {detail}")
             if without_r and detail["preflight"]["rscript"]:
                 raise AssertionError("Missing-R simulation failed")
             if not str(detail["r_scripts_dir"]).lower().startswith(str(bundle).lower()):

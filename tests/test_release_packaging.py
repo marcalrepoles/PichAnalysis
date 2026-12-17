@@ -14,8 +14,8 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_single_version_source_and_metadata():
-    assert __version__ == "0.1.0"
-    assert windows_file_version() == "0.1.0.0"
+    assert __version__ == "0.2.0"
+    assert windows_file_version() == "0.2.0.0"
     assert "dynamic = [\"version\"]" in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "from .version import __version__" in (ROOT / "src/pichanalysis/__init__.py").read_text(encoding="utf-8")
 
@@ -39,6 +39,13 @@ def test_installer_is_per_user_and_preserves_external_projects():
     assert "{autoprograms}\\PichAnalysis" in installer
     assert "[UninstallDelete]" not in installer
     assert "[Run]" in installer
+    assert 'IconFilename: "{app}\\_internal\\branding\\icon.ico"; IconIndex: 0; Tasks: desktopicon' in installer
+    assert 'IconFilename: "{app}\\PichAnalysis.exe"; IconIndex: 0' in installer
+    assert 'WorkingDir: "{app}"' in installer
+    shortcut_script = (ROOT / "packaging/windows/shortcut_properties.ps1").read_text(encoding="utf-8")
+    for field in ("TargetPath", "Arguments", "WorkingDirectory", "IconLocation"):
+        assert field in shortcut_script
+
 
 
 def test_release_manifest_schema_and_checksums(tmp_path):
@@ -81,3 +88,17 @@ def test_branding_assets_and_minimum_splash(monkeypatch):
     assert observations == [(True, False)]
     assert window.isVisible() and not splash.isVisible()
     window.close()
+
+def test_020_packaged_modules_and_release_notes():
+    specification = (ROOT / "packaging/windows/PichAnalysis.spec").read_text(encoding="utf-8")
+    assert '"releases" / "0.2.0.md"' in specification
+    assert (ROOT / "docs/releases/0.2.0.md").is_file()
+    from pichanalysis.ui.biological_context_page import BiologicalContextPage
+    from pichanalysis.ui.experiment_comparison_page import ExperimentComparisonPage
+    from pichanalysis.ui.functional_comparison_widget import FunctionalComparisonWidget
+    assert BiologicalContextPage and ExperimentComparisonPage and FunctionalComparisonWidget
+    verifier = (ROOT / "packaging/windows/verify_release.py").read_text(encoding="utf-8")
+    for field in ("biological_context_loaded", "experiment_comparison_loaded",
+            "functional_comparison_loaded", "functional_comparison_fixture",
+            "report_html", "report_pdf"):
+        assert field in verifier

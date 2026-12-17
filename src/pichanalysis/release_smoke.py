@@ -39,6 +39,39 @@ def run_packaged_smoke(output: Path, *, simulate_missing_r: bool = False) -> int
             import_into_project(project, source)
         project = open_project(root)
         result["project_reopened"] = project.root == root
+        from .version import __version__
+        result["version"] = __version__
+        result["biological_context_loaded"] = window.analyses_page.biological_context_page is not None
+        result["experiment_comparison_loaded"] = window.analyses_page.experiment_comparison_page is not None
+        result["functional_comparison_loaded"] = (
+            window.analyses_page.experiment_comparison_page.functional is not None)
+        from .core.experiment_comparison import ComparisonSpec, TableSpec, compare as compare_tables
+        from .core.functional_comparison import FunctionalSpec, compare as compare_functional, load_functional
+        import uuid
+        a, b = output / "tiny_a.csv", output / "tiny_b.csv"
+        a.write_text("accession\nP04637\nP12345\n", encoding="utf-8")
+        b.write_text("accession\nP04637\nQ12345\n", encoding="utf-8")
+        comparison_id = "release-" + uuid.uuid4().hex[:8]
+        compare_tables(project, ComparisonSpec(TableSpec(str(a), "accession", "uniprot"),
+            TableSpec(str(b), "accession", "uniprot"), "uniprot"), run_id=comparison_id)
+        result["experiment_comparison_fixture"] = comparison_id
+        for run_id, member in (("release-go-a", "P04637"), ("release-go-b", "Q12345")):
+            go = root / "analyses/GO/runs" / run_id
+            for folder in ("annotation", "frequency", "enrichment"):
+                (go / folder).mkdir(parents=True, exist_ok=True)
+            (go / "metadata.json").write_text(json.dumps({"snapshot_id": run_id}), encoding="utf-8")
+            (go / "annotation/go_annotations.csv").write_text(
+                f"entity_id,GO_ID,GO_term,ontology,evidence_code\n{member},GO:0001,release term,BP,EXP\n", encoding="utf-8")
+            (go / "frequency/go_bp_frequency.csv").write_text(
+                "GO_ID,Description,Ontology,Protein_count,Protein_fraction\nGO:0001,release term,BP,1,1\n", encoding="utf-8")
+            for name in ("all", "significant"):
+                (go / "enrichment" / f"go_bp_{name}.csv").write_text(
+                    f"GO_ID,Description,Count,pvalue,p.adjust,genes\nGO:0001,release term,1,0.01,0.02,{member}\n", encoding="utf-8")
+        functional_root = compare_functional(project, FunctionalSpec(
+            comparison_id, "go", "release-go-a", "release-go-b"))
+        functional = load_functional(project, comparison_id, "go", functional_root.name)
+        result["functional_comparison_fixture"] = (
+            len(functional["tables"]["BP"]["master"]) == 1)
         result["imported_rows"] = project.config["input"]["rows"]
         scripts = r_scripts_dir()
         result["r_scripts_dir"] = str(scripts)

@@ -1,7 +1,7 @@
 # Install PichAnalysis on Windows
 
-PichAnalysis 0.1.0 is distributed as a Windows x86_64 per-user installer.
-Run `PichAnalysis-0.1.0-Windows-x86_64-Setup.exe`. The default location is
+PichAnalysis 0.2.0 is distributed as a Windows x86_64 per-user installer.
+Run `PichAnalysis-0.2.0-Windows-x86_64-Setup.exe`. The default location is
 `%LOCALAPPDATA%\Programs\PichAnalysis`; administrator rights are not
 normally required. Launch it from the Start Menu. Python and PySide6 are
 included in the installer; do not install Python separately for this release.
