@@ -89,7 +89,7 @@ TABLES = {
     "warnings": "diagnostics/warnings.csv",
     "summary": "summary.csv",
 }
-PLOTS = ("detected_features", "missing_fraction", "sample_distributions", "sample_boxplots",
+PLOTS = ("detected_features", "missing_fraction", "raw_sample_boxplots", "sample_distributions", "sample_boxplots",
     "pearson_heatmap", "spearman_heatmap", "shared_feature_heatmap", "jaccard_heatmap",
     "pca", "condition_cv", "feature_detection_frequency")
 

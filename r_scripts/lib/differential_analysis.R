@@ -16,6 +16,19 @@ da_fit <- function(matrix, design, trend=FALSE, robust=FALSE) {
   limma::eBayes(fit, trend=trend, robust=robust)
 }
 
+da_deqms_fit <- function(fit, counts, fit_method="loess") {
+  if (!requireNamespace("DEqMS",quietly=TRUE)) stop("DEQMS_UNAVAILABLE")
+  if (length(counts)!=nrow(fit$coefficients) || any(!is.finite(counts) | counts<1 | counts!=floor(counts)))
+    stop("DEQMS_COUNT_INVALID")
+  fit$count <- as.numeric(counts)
+  DEqMS::spectraCounteBayes(fit,fit.method=fit_method)
+}
+
+da_deqms_column <- function(values) {
+  if (is.matrix(values)) return(as.numeric(values[,"A_minus_B"]))
+  as.numeric(values)
+}
+
 da_expand <- function(values, n) {
   if (is.null(values)) return(rep(NA_real_,n))
   if (length(values)==1L) return(rep(as.numeric(values),n))
@@ -37,14 +50,23 @@ da_direction <- function(effect, matrix) {
 }
 
 da_results <- function(matrix, features, samples, fit, condition_a, condition_b,
-                       prepared_scale, fdr_threshold, minimum_effect, imputation_summary) {
+                       prepared_scale, fdr_threshold, minimum_effect, imputation_summary,
+                       method="limma", deqms_fit=NULL, significance_metric="fdr") {
   n <- nrow(matrix); ids <- rownames(matrix)
   a <- which(samples$condition==condition_a); b <- which(samples$condition==condition_b)
   mean_observed <- function(cols) rowMeans(matrix[,cols,drop=FALSE],na.rm=TRUE)
   mean_a <- mean_observed(a);mean_b <- mean_observed(b)
   effect <- as.numeric(fit$coefficients[,"A_minus_B"])
-  t_value <- as.numeric(fit$t[,"A_minus_B"])
-  p_value <- as.numeric(fit$p.value[,"A_minus_B"])
+  limma_t <- as.numeric(fit$t[,"A_minus_B"])
+  limma_p <- as.numeric(fit$p.value[,"A_minus_B"])
+  if (method=="deqms") {
+    if (is.null(deqms_fit)) stop("DEQMS_FIT_MISSING")
+    t_value <- da_deqms_column(deqms_fit$sca.t)
+    p_value <- da_deqms_column(deqms_fit$sca.p)
+  } else if (method=="limma") {
+    t_value <- limma_t;p_value <- limma_p
+  } else stop("Unsupported statistical method.")
+  if (!significance_metric %in% c("fdr","nominal_p")) stop("Unsupported significance metric.")
   df_residual <- da_expand(fit$df.residual,n)
   df_prior <- da_expand(fit$df.prior,n)
   df_total <- da_expand(fit$df.total,n)
@@ -60,6 +82,10 @@ da_results <- function(matrix, features, samples, fit, condition_a, condition_b,
   if (!any(tested)) stop("NO_ESTIMABLE_TESTS")
   adjusted <- rep(NA_real_,n)
   adjusted[tested] <- stats::p.adjust(p_value[tested],method="BH")
+  limma_adjusted <- rep(NA_real_,n)
+  limma_tested <- is.finite(limma_t) & is.finite(limma_p) & is.finite(effect) &
+    is.finite(df_residual) & df_residual>0
+  limma_adjusted[limma_tested] <- stats::p.adjust(limma_p[limma_tested],method="BH")
   standard_error <- stdev*sqrt(s2_post)
   critical <- stats::qt(.975,df=df_total)
   ci_low <- effect-critical*standard_error
@@ -78,7 +104,10 @@ da_results <- function(matrix, features, samples, fit, condition_a, condition_b,
   effect_pass <- tested & abs(effect) >= minimum_effect
   effect_pass[is.na(effect_pass)] <- FALSE
   direction <- da_direction(effect, matrix)
-  combined <- fdr_significant & effect_pass & direction %in%
+  nominal_significant <- tested & p_value <= fdr_threshold
+  nominal_significant[is.na(nominal_significant)] <- FALSE
+  selected_significant <- if (significance_metric=="nominal_p") nominal_significant else fdr_significant
+  combined <- selected_significant & effect_pass & direction %in%
     c("higher_in_condition_A", "higher_in_condition_B")
   classification <- ifelse(!tested,"Not tested",
     ifelse(combined & direction=="higher_in_condition_A",paste("Significant — higher in",condition_a),
@@ -95,16 +124,24 @@ da_results <- function(matrix, features, samples, fit, condition_a, condition_b,
     AveExpr=ave,stdev_unscaled=stdev,sigma=sigma,s2_post=s2_post,
     df_residual=df_residual,df_prior=df_prior,df_total=df_total,
     moderated_t=t_value,P.Value=p_value,adj.P.Val=adjusted,B=b_stat,
+    statistical_method=rep(method,n),significance_metric=rep(significance_metric,n),
+    limma_t=limma_t,limma_P.Value=limma_p,limma_adj.P.Val=limma_adjusted,
+    deqms_t=if(method=="deqms")t_value else rep(NA_real_,n),
+    deqms_P.Value=if(method=="deqms")p_value else rep(NA_real_,n),
+    deqms_adj.P.Val=if(method=="deqms")adjusted else rep(NA_real_,n),
+    evidence_count=if(method=="deqms")as.numeric(deqms_fit$count) else rep(NA_real_,n),
     CI_95_low=ci_low,CI_95_high=ci_high,
     imputed_cell_count=imputed,imputed_fraction=imputed/ncol(matrix),
     contains_imputed_values=imputed>0,tested=tested,test_exclusion_reason=reason,
-    fdr_significant=fdr_significant,effect_size_pass=effect_pass,
+    fdr_significant=fdr_significant,nominal_significant=nominal_significant,
+    selected_significant=selected_significant,effect_size_pass=effect_pass,
     combined_significant=combined,effect_direction=direction,result_class=classification,
     check.names=FALSE,stringsAsFactors=FALSE)
 }
 
-da_rank <- function(results) {
-  results[order(!results$tested,ifelse(is.finite(results$adj.P.Val),results$adj.P.Val,Inf),
+da_rank <- function(results, significance_metric="fdr") {
+  selected <- if(significance_metric=="nominal_p")results$P.Value else results$adj.P.Val
+  results[order(!results$tested,ifelse(is.finite(selected),selected,Inf),
     ifelse(is.finite(results$P.Value),results$P.Value,Inf),
     ifelse(is.finite(results$effect),-abs(results$effect),Inf),results$feature_id),,drop=FALSE]
 }
@@ -155,16 +192,20 @@ da_plots <- function(run,results,ranked,parameters) {
     "Difference (Condition A - Condition B)"
   palette <- ifelse(tested$combined_significant & tested$effect>0,"#c53030",
     ifelse(tested$combined_significant & tested$effect<0,"#2b6cb0","#777777"))
+  metric <- if(is.null(parameters$significance_metric))"fdr" else parameters$significance_metric
   da_plot(path("volcano"),function() {
     if(!nrow(tested))return(da_empty("Effect significance plot"))
-    y <- -log10(pmax(tested$adj.P.Val,.Machine$double.xmin))
-    graphics::plot(tested$effect,y,col=palette,pch=19,xlab=x_label,ylab="-log10(BH adjusted p-value)",
+    selected_p <- if(metric=="nominal_p")tested$P.Value else tested$adj.P.Val
+    y <- -log10(pmax(selected_p,.Machine$double.xmin))
+    graphics::plot(tested$effect,y,col=palette,pch=19,xlab=x_label,
+      ylab=if(metric=="nominal_p")"-log10(unadjusted nominal p-value)" else "-log10(BH adjusted p-value)",
       main=paste("Volcano —",parameters$condition_A,"vs",parameters$condition_B))
-    top <- da_rank(tested)
+    top <- da_rank(tested,metric)
     top <- head(top,as.integer(parameters$volcano_label_top_n))
     if(nrow(top)) {
       labels <- ifelse(nzchar(top$display_identifier),top$display_identifier,top$feature_id)
-      graphics::text(top$effect,-log10(pmax(top$adj.P.Val,.Machine$double.xmin)),labels=labels,pos=3,cex=.65)
+      top_p <- if(metric=="nominal_p")top$P.Value else top$adj.P.Val
+      graphics::text(top$effect,-log10(pmax(top_p,.Machine$double.xmin)),labels=labels,pos=3,cex=.65)
     }
   })
   da_plot(path("ma"),function() {

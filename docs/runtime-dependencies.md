@@ -26,10 +26,36 @@ version without installing anything.
 | xml2 | KEGG KGML |
 | igraph | STRING |
 | limma | Differential Statistics |
+| DEqMS | Opt-in peptide/PSM count adjusted Differential Statistics; not used as a fallback |
 | MsCoreUtils | Opt-in Differential Preparation imputation |
 | imputeLCMD | Opt-in MinProb/QRILC |
 | impute | Opt-in KNN |
 | statmod | Opt-in robust limma moderation |
+
+## Differential method scope
+
+Differential Statistics defaults to limma with BH adjusted p-values. The optional
+nominal p-value criterion compares unadjusted p-values to the selected threshold;
+it does not control the false discovery rate. The result still records BH values
+for the tested family. A non-significant result is not evidence of biological
+equivalence. Classification also requires the configured effect magnitude and a
+computationally nonzero direction.
+
+DEqMS is optional and uses the official R package's `spectraCounteBayes` with
+the limma fit. It requires a frozen, feature-aligned, positive integer peptide
+or PSM count used for quantification. The user must identify the count type and
+confirm that the value is the minimum across the selected samples. Sequence
+coverage is not accepted as a substitute. When the count or package is missing,
+the analysis stops without switching methods. The run records both limma and
+DEqMS statistics, package versions, count provenance, exclusions and the
+selected significance criterion. The current model supports one explicit
+contrast between two independent conditions; it does not model pairing, batches
+or multiple factors. Imputed values enter the model without propagating
+imputation uncertainty.
+
+The independent DEqMS comparison script is
+`validation/scientific_core/reference_deqms.R`. It requires the official DEqMS
+package; its result must be reported as not run when that package is absent.
 
 R base/recommended packages (`stats`, `utils`, `graphics`, `grDevices`) are not
 separate installer downloads. The local R test suites have additional test

@@ -35,6 +35,14 @@ features <- data.frame(feature_id=rownames(matrix),source_row=1:nrow(matrix),
 imputation <- data.frame(feature_id=rownames(matrix),imputed_cells=rep(0L,nrow(matrix)))
 fit <- da_fit(matrix,design,FALSE,FALSE)
 results <- da_results(matrix,features,samples,fit,"A","B","log2",.05,0,imputation)
+nominal <- da_results(matrix,features,samples,fit,"A","B","log2",.05,0,imputation,
+  significance_metric="nominal_p")
+stopifnot(identical(nominal$P.Value,results$P.Value),
+  identical(nominal$adj.P.Val,results$adj.P.Val),
+  identical(nominal$selected_significant,nominal$nominal_significant),
+  all(nominal$combined_significant <= nominal$nominal_significant))
+nominal_ranked <- da_rank(nominal,"nominal_p")
+stopifnot(all(diff(nominal_ranked$P.Value[nominal_ranked$tested])>=0))
 roundoff_fit <- fit
 roundoff_fit$coefficients[4,"A_minus_B"] <- 3e-15
 roundoff_fit$p.value[4,"A_minus_B"] <- 1e-10

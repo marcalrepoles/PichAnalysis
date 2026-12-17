@@ -34,6 +34,7 @@ R_OPTIONAL_BY = {
     "imputeLCMD": "MinProb/QRILC imputation",
     "impute": "KNN imputation",
     "statmod": "robust limma moderation",
+    "DEqMS": "opt-in peptide/PSM count adjusted Differential Statistics",
 }
 CRITICAL_SCRIPTS = tuple(f"{number:02d}_{name}.R" for number, name in enumerate((
     "runtime_test", "mapping_annotation", "presence_absence", "go_analysis",

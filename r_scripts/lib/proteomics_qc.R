@@ -204,10 +204,24 @@ qc_diagnostics <- function(detection,missingness,distribution,pairs,pca,sample) 
   for(condition in unique(sample$condition))if(sum(sample$condition==condition)<2)
     warnings[[length(warnings)+1L]] <- data.frame(scope="condition",sample_or_condition=condition,
       warning_code="single_replicate_condition",message="Within-condition replicate metrics are unavailable.")
+  diagnostic_rows <- do.call(rbind,rows)
+  for(condition in unique(sample$condition)) {
+    subset <- diagnostic_rows[diagnostic_rows$condition==condition,,drop=FALSE]
+    if(nrow(subset)<4)next
+    values <- subset$median_within_condition_pearson
+    valid <- is.finite(values)
+    if(sum(valid)<4)next
+    quartiles <- as.numeric(stats::quantile(values[valid],c(.25,.75)))
+    lower_fence <- quartiles[1]-1.5*(quartiles[2]-quartiles[1])
+    for(index in which(valid & values<lower_fence))
+      warnings[[length(warnings)+1L]] <- data.frame(scope="sample",sample_or_condition=subset$sample[index],
+        warning_code="exploratory_low_replicate_correlation",
+        message="Potential outlier: within-condition median Pearson correlation is below the exploratory 1.5 IQR lower fence; review the sample. No automatic exclusion was applied.")
+  }
   if(pca$summary$status!="Ready")warnings[[length(warnings)+1L]] <- data.frame(scope="run",sample_or_condition="",
     warning_code="PCA_unavailable",message=pca$summary$status)
   warning_columns <- data.frame(scope=character(),sample_or_condition=character(),warning_code=character(),message=character())
-  list(samples=do.call(rbind,rows),warnings=if(length(warnings))do.call(rbind,warnings) else warning_columns)
+  list(samples=diagnostic_rows,warnings=if(length(warnings))do.call(rbind,warnings) else warning_columns)
 }
 
 qc_plot <- function(base,draw) {
@@ -238,6 +252,11 @@ qc_heatmap <- function(values,title,labels,palette=grDevices::colorRampPalette(c
 }
 qc_plots <- function(run,raw,transformed,detected,sample,detection,missingness,pairs,cv,pca,transformation) {
   path <- function(name)file.path(run,"plots",name)
+  qc_plot(path("raw_sample_boxplots"),function() {
+    if(!any(is.finite(raw)))return(qc_empty_plot("Samples before transformation"))
+    graphics::boxplot(as.data.frame(raw),names=sample$sample_id,las=2,
+      main="Samples before transformation",ylab="Original quantitative value")
+  })
   qc_plot(path("detected_features"),function() {
     graphics::barplot(rev(detection$sample$detected_features),names.arg=rev(sample$sample_id),horiz=TRUE,
       xlim=c(0,max(1,nrow(raw))),main="Detected features per sample",xlab="Detected / total original features")

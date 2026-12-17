@@ -56,7 +56,8 @@ def smoke():
         a_id = a["metadata"]["run_id"]
         a_summary = a["tables"]["summary"].copy()
         a_graphs = [page.graph_choice.itemText(i) for i in range(page.graph_choice.count())]
-        assert len(a_graphs) == 11
+        assert len(a_graphs) == 12
+        assert "Sample boxplots before transformation" in a_graphs
         assert page.graph_preview.pixmap() is not None
         assert len(page._frames["sample_metrics"]) == 6
         for key in ("sample_detection", "feature_detection", "sample_missingness",

@@ -31,12 +31,28 @@ if(!any(rowSums(is.finite(matrix))>2))stop("NO_ESTIMABLE_TESTS: no feature has r
 design <- da_design(samples,parameters$condition_A,parameters$condition_B)
 fitted <- tryCatch(da_fit(matrix,design,isTRUE(parameters$ebayes_trend),
   isTRUE(parameters$ebayes_robust)),error=function(error)stop(paste("Model failure:",conditionMessage(error))))
+method <- if(is.null(parameters$statistical_method))"limma" else parameters$statistical_method
+metric <- if(is.null(parameters$significance_metric))"fdr" else parameters$significance_metric
+deqms_fit <- NULL
+deqms_version <- NA_character_
+if(method=="deqms") {
+  if(!requireNamespace("DEqMS",quietly=TRUE))stop("DEQMS_UNAVAILABLE")
+  count_table <- utils::read.csv(file.path(run,"input","deqms_counts.csv"),stringsAsFactors=FALSE)
+  if(!identical(as.character(count_table$feature_id),rownames(matrix)))stop("DEQMS_COUNT_ALIGNMENT_INVALID")
+  deqms_fit <- da_deqms_fit(fitted,count_table$count,parameters$deqms_fit_method)
+  deqms_version <- as.character(utils::packageVersion("DEqMS"))
+}
 results <- da_results(matrix,features,samples,fitted,parameters$condition_A,parameters$condition_B,
-  parameters$prepared_scale,parameters$fdr_threshold,parameters$minimum_absolute_effect,imputation_summary)
-ranked <- da_rank(results)
+  parameters$prepared_scale,parameters$fdr_threshold,parameters$minimum_absolute_effect,imputation_summary,
+  method,deqms_fit,metric)
+ranked <- da_rank(results,metric)
 qualitative$preparation_run_id <- rep(parameters$preparation_run_id,nrow(qualitative))
 model_audit <- da_model_audit(results,ncol(matrix))
 limma_version <- as.character(utils::packageVersion("limma"))
+parameters$limma_version <- limma_version
+parameters$deqms_version <- deqms_version
+jsonlite::write_json(parameters,file.path(run,"input","parameters.json"),auto_unbox=TRUE,pretty=TRUE)
+jsonlite::write_json(parameters,file.path(provenance,"parameters.json"),auto_unbox=TRUE,pretty=TRUE)
 ebayes_audit <- da_ebayes_audit(results,limma_version,isTRUE(parameters$ebayes_trend),
   isTRUE(parameters$ebayes_robust))
 ebayes_audit$r_version <- R.version.string
@@ -54,14 +70,17 @@ preparation_metadata <- data.frame(preparation_run_id=parameters$preparation_run
   condition_A=parameters$condition_A,condition_B=parameters$condition_B,
   samples_A=parameters$sample_count_A,samples_B=parameters$sample_count_B)
 summary <- data.frame(metric=c("Preparation run ID","Condition A","Condition B","Comparison direction",
+  "Statistical method","DEqMS version","Significance criterion","Unadjusted nominal-p warning",
   "Prepared scale","Samples A","Samples B","Preparation transformation","Preparation normalization",
   "Preparation imputation","Features in prepared matrix","Features containing imputed values",
   "Total imputed cells","Features tested","Features not tested","limma version","eBayes trend",
-  "eBayes robust","FDR method","FDR threshold","Minimum absolute effect","Confidence level",
+  "eBayes robust","FDR method","Significance threshold","Minimum absolute effect","Confidence level",
   "FDR-significant features","Combined-significant features","Higher in Condition A",
   "Higher in Condition B","Qualitative detection candidates","Imputation caveat","Run ID"),
   value=as.character(c(parameters$preparation_run_id,parameters$condition_A,parameters$condition_B,
-    parameters$comparison_direction,parameters$prepared_scale,parameters$sample_count_A,
+    parameters$comparison_direction,
+    method,deqms_version,metric,if(metric=="nominal_p")"Nominal p-values are not corrected for multiple testing." else "",
+    parameters$prepared_scale,parameters$sample_count_A,
     parameters$sample_count_B,parameters$preparation_transformation,parameters$preparation_normalization,
     parameters$preparation_imputation,nrow(results),sum(results$contains_imputed_values),
     sum(results$imputed_cell_count),sum(results$tested),sum(!results$tested),limma_version,
@@ -98,5 +117,6 @@ for(name in names(sheets)){openxlsx::addWorksheet(workbook,name);openxlsx::write
 openxlsx::saveWorkbook(workbook,file.path(run,"Differential_analysis.xlsx"),overwrite=TRUE)
 writeLines(capture.output(sessionInfo()),file.path(provenance,"R_session_info.txt"))
 writeLines(limma_version,file.path(provenance,"limma_version.txt"))
+if(method=="deqms")writeLines(deqms_version,file.path(provenance,"deqms_version.txt"))
 cat(jsonlite::toJSON(list(run_id=parameters$run_id,limma_version=limma_version,
   tested=sum(results$tested),significant=sum(results$combined_significant)),auto_unbox=TRUE),"\n")

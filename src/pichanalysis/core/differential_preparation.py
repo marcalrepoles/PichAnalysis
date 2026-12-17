@@ -83,7 +83,7 @@ TABLES = {
     "contrast_metadata": "design/contrast_metadata.csv",
     "design_preview": "design/design_preview.csv",
 }
-PLOTS = ("missingness_patterns", "observed_replicates", "eligibility_counts",
+PLOTS = ("before_transformation", "missingness_patterns", "observed_replicates", "eligibility_counts",
     "before_normalization", "after_normalization", "before_imputation_missingness",
     "imputed_per_sample", "before_after_imputation", "qualitative_candidates")
 
@@ -254,6 +254,15 @@ def prepare_run(project, run_id, parameters: PreparationParameters):
     provenance.mkdir(parents=True)
     paths = {"original_quantitative_matrix.csv": matrix, "sample_metadata.csv": samples,
         "feature_metadata.csv": features}
+    evidence_columns = [name for name, config in project.config.get("columns", {}).items()
+        if config.get("role") == "evidence"]
+    if evidence_columns:
+        source = pd.read_csv(Path(project.root) / project.config["input"]["processed_file"],
+            dtype=str, keep_default_na=False)
+        available = [name for name in evidence_columns if name in source]
+        paths["evidence_columns.csv"] = pd.concat(
+            [pd.Series(features.feature_id, name="feature_id"), source[available].reset_index(drop=True)],
+            axis=1)
     for name, frame in paths.items():
         frame.to_csv(run / "input" / name, index=False)
     hashes = {name: _sha(run / "input" / name) for name in paths}
@@ -268,6 +277,7 @@ def prepare_run(project, run_id, parameters: PreparationParameters):
         "sample_count_A": int((samples.condition == parameters.condition_a).sum()),
         "sample_count_B": int((samples.condition == parameters.condition_b).sum()),
         "selected_columns": samples.column_name.tolist(), "sample_mapping": samples.to_dict("records"),
+        "evidence_columns": evidence_columns,
         "quantification_type": family, "other_continuous_confirmed": parameters.other_continuous_confirmed,
         "transformation": transformation, "zero_is_missing": zero_missing,
         "normalization": parameters.normalization,

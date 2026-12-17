@@ -35,6 +35,8 @@ class NoPreparedFeaturesError(DifferentialAnalysisError): code = "no_prepared_fe
 class NoEstimableTestsError(DifferentialAnalysisError): code = "no_estimable_differential_tests"
 class LimmaUnavailableError(DifferentialAnalysisError): code = "limma_package_unavailable"
 class StatmodUnavailableError(DifferentialAnalysisError): code = "statmod_package_unavailable"
+class DEqMSUnavailableError(DifferentialAnalysisError): code = "deqms_package_unavailable"
+class DEqMSCountError(DifferentialAnalysisError): code = "deqms_count_invalid"
 class DifferentialRExecutionError(DifferentialAnalysisError): code = "r_execution_failure"
 class MissingDifferentialOutputError(DifferentialAnalysisError): code = "missing_required_output"
 
@@ -49,6 +51,12 @@ class DifferentialParameters:
     minimum_absolute_effect: float = 0.0
     top_n: int = 20
     volcano_label_top_n: int = 20
+    statistical_method: str = "limma"
+    significance_metric: str = "fdr"
+    count_column: str | None = None
+    count_type: str | None = None
+    minimum_count_confirmed: bool = False
+    deqms_fit_method: str = "loess"
 
 
 TABLES = {
@@ -116,6 +124,10 @@ def _parent(project, run_id):
         path = run / "input" / name
         if inputs.get(name) != _sha(path):
             raise PreparedMatrixHashMismatchError("Preparation input hash mismatch.", {"artifact": name})
+    if output["metadata"].get("evidence_columns"):
+        path = run / "input/evidence_columns.csv"
+        if not path.is_file() or inputs.get("evidence_columns.csv") != _sha(path):
+            raise PreparedMatrixHashMismatchError("Frozen evidence-column hash mismatch.")
     return output, hashes
 
 
@@ -168,6 +180,12 @@ def prepare_run(project, run_id, parameters: DifferentialParameters):
         raise DifferentialAnalysisError("Invalid FDR or minimum effect threshold.")
     if parameters.top_n < 1 or parameters.volcano_label_top_n < 0:
         raise DifferentialAnalysisError("Invalid plotting limits.")
+    if parameters.statistical_method not in {"limma", "deqms"}:
+        raise DifferentialAnalysisError("Choose limma or DEqMS as the statistical method.")
+    if parameters.significance_metric not in {"fdr", "nominal_p"}:
+        raise DifferentialAnalysisError("Choose BH-FDR or unadjusted nominal p-value.")
+    if parameters.deqms_fit_method not in {"loess", "nls", "spline"}:
+        raise DifferentialAnalysisError("Unsupported DEqMS variance fit method.")
     parent, parent_hashes = _parent(project, parameters.preparation_run_id)
     samples, _ = _validate_parent(parent)
     transformation = parent["metadata"]["transformation"]
@@ -185,8 +203,6 @@ def prepare_run(project, run_id, parameters: DifferentialParameters):
     provenance = Path(project.root) / "scripts/runs" / f"{run_id}_differential_statistics"
     if run.exists() or provenance.exists():
         raise DifferentialAnalysisError("This differential run ID already exists.")
-    (run / "input").mkdir(parents=True)
-    provenance.mkdir(parents=True)
     copies = {
         "prepared_matrix.csv": "matrices/prepared_matrix.csv",
         "sample_metadata.csv": "input/sample_metadata.csv",
@@ -199,9 +215,37 @@ def prepare_run(project, run_id, parameters: DifferentialParameters):
         "feature_imputation_summary.csv": "imputation/feature_imputation_summary.csv",
         "imputation_mask.csv": "imputation/imputation_mask.csv",
     }
+    parent_meta = parent["metadata"]
+    count_source_hash = None
+    count_table = None
+    if parameters.statistical_method == "deqms":
+        if parameters.count_type not in {"peptide", "psm"} or not parameters.minimum_count_confirmed:
+            raise DEqMSCountError("DEqMS requires an explicitly identified peptide/PSM count representing the minimum used for quantification across selected samples.")
+        evidence_path = parent["run_root"] / "input/evidence_columns.csv"
+        if not evidence_path.is_file():
+            raise DEqMSCountError("The frozen Preparation run has no proteomics evidence columns. Prepare a new run with a confirmed count column.")
+        evidence = pd.read_csv(evidence_path, dtype=str, keep_default_na=False)
+        if (not parameters.count_column or "coverage" in parameters.count_column.casefold() or
+                parameters.count_column not in parent_meta.get("evidence_columns", []) or parameters.count_column not in evidence):
+            raise DEqMSCountError("Select a frozen proteomics evidence column containing the minimum quantified peptide or PSM count.")
+        prepared = parent["tables"]["prepared_matrix"]
+        if evidence.feature_id.duplicated().any() or not prepared.feature_id.isin(evidence.feature_id).all():
+            raise DEqMSCountError("The frozen evidence counts do not align one-to-one with prepared features.")
+        counts = evidence.set_index("feature_id").loc[prepared.feature_id, parameters.count_column]
+        numeric = pd.to_numeric(counts, errors="coerce")
+        invalid = numeric.isna() | (numeric < 1) | (numeric % 1 != 0)
+        if invalid.any():
+            raise DEqMSCountError("DEqMS count is missing, noninteger or below one for prepared features; no fallback method was applied.",
+                {"feature_ids": prepared.feature_id[invalid.to_numpy()].tolist()[:30], "invalid_count": int(invalid.sum())})
+        count_table = pd.DataFrame({"feature_id": prepared.feature_id, "count": numeric.astype(int).to_numpy()})
+        count_source_hash = _sha(evidence_path)
+    (run / "input").mkdir(parents=True)
+    provenance.mkdir(parents=True)
     for destination, source in copies.items():
         shutil.copy2(parent["run_root"] / source, run / "input" / destination)
-    parent_meta = parent["metadata"]
+    if count_table is not None:
+        count_table.to_csv(run / "input/deqms_counts.csv", index=False)
+        shutil.copy2(run / "input/deqms_counts.csv", provenance / "deqms_counts.csv")
     metadata = {"run_id": run_id, "created_at": datetime.now(timezone.utc).isoformat(),
         "parent_preparation_run_id": parameters.preparation_run_id,
         "preparation_run_id": parameters.preparation_run_id,
@@ -227,6 +271,15 @@ def prepare_run(project, run_id, parameters: DifferentialParameters):
         "sample_count_A": int((samples.condition == parent_meta["condition_A"]).sum()),
         "sample_count_B": int((samples.condition == parent_meta["condition_B"]).sum()),
         "ebayes_trend": parameters.ebayes_trend, "ebayes_robust": parameters.ebayes_robust,
+        "statistical_method": parameters.statistical_method,
+        "significance_metric": parameters.significance_metric,
+        "significance_warning": "Nominal p-values are not corrected for multiple testing." if parameters.significance_metric == "nominal_p" else "",
+        "deqms_count_column": parameters.count_column if parameters.statistical_method == "deqms" else None,
+        "deqms_count_type": parameters.count_type if parameters.statistical_method == "deqms" else None,
+        "deqms_count_scope": "minimum quantified count across selected samples" if parameters.statistical_method == "deqms" else None,
+        "deqms_count_source_sha256": count_source_hash,
+        "deqms_count_sha256": _sha(run / "input/deqms_counts.csv") if count_table is not None else None,
+        "deqms_fit_method": parameters.deqms_fit_method if parameters.statistical_method == "deqms" else None,
         "fdr_method": "BH", "fdr_threshold": parameters.fdr_threshold,
         "minimum_absolute_effect": parameters.minimum_absolute_effect,
         "confidence_level": 0.95, "top_n": parameters.top_n,
@@ -267,6 +320,10 @@ def load_run(project, run_id):
         raise MissingDifferentialOutputError(f"Could not load differential run: {error}") from error
     if metadata["prepared_matrix_hash"] != _sha(run / "input/prepared_matrix.csv"):
         raise PreparedMatrixHashMismatchError("Frozen differential input hash mismatch.")
+    if metadata.get("statistical_method") == "deqms":
+        count_path = run / "input/deqms_counts.csv"
+        if not count_path.is_file() or metadata.get("deqms_count_sha256") != _sha(count_path):
+            raise PreparedMatrixHashMismatchError("Frozen DEqMS count hash mismatch.")
     return {"run_root": run, "metadata": metadata, "tables": tables,
         "plots": tuple(sorted((run / "plots").glob("*.png"))),
         "workbook": run / "Differential_analysis.xlsx"}
@@ -286,6 +343,8 @@ def run_differential_analysis(project, runtime: RRuntime, *, run_id,
             raise LimmaUnavailableError("The limma R package is unavailable.")
         if "STATMOD_UNAVAILABLE" in message:
             raise StatmodUnavailableError("The statmod R package is required for robust empirical Bayes.")
+        if "DEQMS_UNAVAILABLE" in message:
+            raise DEqMSUnavailableError("The DEqMS R package is unavailable. Install it explicitly to run DEqMS; limma was not substituted.")
         if "DESIGN_NOT_FULL_RANK" in message:
             raise DesignNotFullRankError("The two-condition design is not full rank.")
         if "NO_ESTIMABLE_TESTS" in message:

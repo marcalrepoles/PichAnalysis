@@ -332,6 +332,13 @@ def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path
         tables["qualitative_a"] = output_a["tables"]["qualitative_candidates"].copy()
         tables["qualitative_b"] = output_b["tables"]["qualitative_candidates"].copy()
         differential_meta = {"A": output_a["metadata"], "B": output_b["metadata"],
+            "statistical_method_A": output_a["metadata"].get("statistical_method", "limma"),
+            "statistical_method_B": output_b["metadata"].get("statistical_method", "limma"),
+            "significance_metric_A": output_a["metadata"].get("significance_metric", "fdr"),
+            "significance_metric_B": output_b["metadata"].get("significance_metric", "fdr"),
+            "method_comparison_warning": ("The selected runs use different statistical methods or significance criteria; their classes are descriptive and are not directly equivalent."
+                if (output_a["metadata"].get("statistical_method", "limma"), output_a["metadata"].get("significance_metric", "fdr")) !=
+                   (output_b["metadata"].get("statistical_method", "limma"), output_b["metadata"].get("significance_metric", "fdr")) else ""),
             "A_qualitative_rows": len(output_a["tables"]["qualitative_candidates"]),
             "B_qualitative_rows": len(output_b["tables"]["qualitative_candidates"]), **conflicts}
         if spec.comparable_contrasts:

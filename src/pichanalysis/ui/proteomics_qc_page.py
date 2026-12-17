@@ -25,7 +25,8 @@ TRANSFORMS = (("Log2 positive values", "log2_positive"),
     ("Log2(x + 1)", "log2p1"), ("No transformation", "none"))
 GRAPH_LABELS = {"detected_features": "Detected features per sample",
     "missing_fraction": "Missing fraction per sample", "sample_distributions": "Sample distributions",
-    "sample_boxplots": "Sample boxplots", "pearson_heatmap": "Pearson correlation",
+    "sample_boxplots": "Sample boxplots after transformation", "raw_sample_boxplots": "Sample boxplots before transformation",
+    "pearson_heatmap": "Pearson correlation",
     "spearman_heatmap": "Spearman correlation", "shared_feature_heatmap": "Shared feature counts",
     "jaccard_heatmap": "Detection Jaccard", "pca": "PCA", "condition_cv": "CV distribution",
     "feature_detection_frequency": "Feature detection frequency"}
@@ -105,6 +106,10 @@ class ProteomicsQCPage(QWidget):
         self.transformation.setToolTip("Transformation is used for quantitative QC metrics and plots. The original imported values are never overwritten.")
         self.zero_missing = QCheckBox("Treat zero as missing")
         self.zero_missing.setToolTip("Zero handling defines detection/missingness and is separate from quantitative transformation.")
+        self.handling_warning = QLabel("")
+        self.handling_warning.setWordWrap(True)
+        self.transformation.currentIndexChanged.connect(self._policy_changed)
+        self.zero_missing.toggled.connect(self._policy_changed)
         self.run_button = QPushButton("Run QC")
         self.run_button.clicked.connect(self._start_run)
         self.progress = QProgressBar()
@@ -119,6 +124,7 @@ class ProteomicsQCPage(QWidget):
         form = QFormLayout(handling)
         form.addRow("Transformation", self.transformation)
         form.addRow(self.zero_missing)
+        form.addRow(self.handling_warning)
         form.addRow(QLabel("Proteomics QC does not impute missing values."))
         form.addRow(QLabel("QC metrics are descriptive. Samples are not automatically excluded."))
         run_group = QGroupBox("3. Run quality control")
@@ -300,6 +306,21 @@ class ProteomicsQCPage(QWidget):
             message = "; ".join(incomplete) if incomplete else "Ready for descriptive, offline quality control."
         self.readiness.setText(message)
         self.run_button.setEnabled(bool(self.project) and not self._running and message.startswith("Ready"))
+        self._policy_changed()
+
+    def _policy_changed(self, *_):
+        if not hasattr(self, "run_button") or not self.project:
+            return
+        selected = set(self.selected_columns())
+        entries = [entry for entry in experimental_design(self.project)["quantification_columns"]
+            if entry["column"] in selected]
+        warnings = []
+        if any(entry.get("value_scale") == "log2" for entry in entries) and self.transformation.currentData() == "log2_positive":
+            warnings.append("Values are already log2-scaled; select No transformation to avoid applying log2 twice.")
+            self.run_button.setEnabled(False)
+        if entries and all(entry.get("value_scale") == "unknown" for entry in entries):
+            warnings.append("Value scale is unknown; verify it before selecting a transformation.")
+        self.handling_warning.setText("\n".join(warnings))
 
     def parameters(self):
         return QCParameters(self.selected_columns(), self.transformation.currentData(), self.zero_missing.isChecked())

@@ -63,3 +63,7 @@ both the values and their effect leaves the direction unchanged; genuinely
 small continuous effects remain directional. The controlled R validator, the
 direct differential R unit test, and 10 focused Python tests passed. No model
 coefficient or statistical test value was changed.
+
+### DEqMS local validation - 2026-12-17
+R 4.6.0; DEqMS 1.30.0; limma 3.68.5.
+PASS: independent official DEqMS contrast, effects, t, p-values, BH-FDR, tested family and classification.

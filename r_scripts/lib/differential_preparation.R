@@ -143,6 +143,7 @@ dp_boxplot <- function(matrix, title) {
 }
 dp_plots <- function(run, raw, transformed, normalized, imputation, eligibility, samples, method) {
   base <- function(name) file.path(run,"plots",name)
+  dp_plot(base("before_transformation"), function() dp_boxplot(raw,"Before transformation (original values)"))
   patterns <- table(eligibility$eligibility$pattern)
   dp_plot(base("missingness_patterns"), function() graphics::barplot(patterns, las=2,
     main="Observed missingness pattern counts", ylab="Original features"))

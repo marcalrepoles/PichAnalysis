@@ -37,6 +37,8 @@ RESULT_FIELDS = [("Feature ID", "feature_id"), ("Identifier", "display_identifie
     ("Effect", "effect"), ("Log2FC", "log2FC"), ("Fold change", "fold_change"),
     ("Percent change", "percent_change"), ("Moderated t", "moderated_t"),
     ("P-value", "P.Value"), ("FDR", "adj.P.Val"), ("B", "B"),
+    ("Method", "statistical_method"), ("Limma p-value", "limma_P.Value"),
+    ("DEqMS p-value", "deqms_P.Value"), ("Evidence count", "evidence_count"),
     ("95% CI low", "CI_95_low"), ("95% CI high", "CI_95_high"),
     ("Residual df", "df_residual"), ("Imputed cells", "imputed_cell_count"),
     ("Result class", "result_class"), ("Exclusion reason", "test_exclusion_reason")]
@@ -122,7 +124,9 @@ class DifferentialAnalysisPage(QWidget):
         layout.addWidget(self.samples)
         self.family = self._note("Quantification family: not selected")
         self.preparation_readiness = self._note("Open a project to prepare differential data.")
+        self.handling_warning = self._note("")
         layout.addWidget(self.family); layout.addWidget(self.preparation_readiness)
+        layout.addWidget(self.handling_warning)
         layout.addWidget(self._note("Sample inclusion is explicit. Proteomics QC does not automatically exclude samples."))
         handling = QGroupBox("Data handling and feature eligibility")
         form = QFormLayout(handling)
@@ -196,13 +200,42 @@ class DifferentialAnalysisPage(QWidget):
         self.scale.currentIndexChanged.connect(self._scale_changed)
         form = QFormLayout(); form.addRow("Prepared scale", self.scale)
         form.addRow(self._note("Choose Log2 only if the prepared quantitative values are already on a log2 scale."))
+        self.statistical_method = QComboBox()
+        self.statistical_method.addItem("limma", "limma")
+        self.statistical_method.addItem("DEqMS (peptide/PSM count adjusted)", "deqms")
+        self.statistical_method.currentIndexChanged.connect(self._update_state)
+        form.addRow("Statistical method", self.statistical_method)
+        self.method_readiness = self._note("")
+        form.addRow(self.method_readiness)
+        self.count_column = QComboBox(); self.count_column.addItem("Select frozen evidence count", None)
+        self.count_column.currentIndexChanged.connect(self._update_state)
+        self.count_type = QComboBox(); self.count_type.addItem("Select count type", None)
+        self.count_type.addItem("Peptides used for quantification", "peptide")
+        self.count_type.addItem("PSMs used for quantification", "psm")
+        self.count_type.currentIndexChanged.connect(self._update_state)
+        self.count_confirmed = QCheckBox("I confirm this is the minimum quantified count across the selected samples for each feature")
+        self.count_confirmed.toggled.connect(self._update_state)
+        self.deqms_fit_method = QComboBox()
+        for value in ("loess", "nls", "spline"):
+            self.deqms_fit_method.addItem(value, value)
+        form.addRow("Frozen evidence column", self.count_column)
+        form.addRow("Count type", self.count_type)
+        form.addRow(self.count_confirmed)
+        form.addRow("DEqMS variance fit", self.deqms_fit_method)
+        form.addRow(self._note("DEqMS requires positive integer peptide or PSM counts used in quantification. Sequence coverage is not a count. No fallback method is applied."))
         self.trend = QCheckBox("Use intensity trend in empirical Bayes moderation")
         self.robust = QCheckBox("Use robust empirical Bayes moderation")
         form.addRow(self.trend); form.addRow(self.robust)
         self.fdr = QDoubleSpinBox(); self.fdr.setRange(.000001, 1); self.fdr.setDecimals(6); self.fdr.setValue(.05)
+        self.significance_metric = QComboBox()
+        self.significance_metric.addItem("BH-adjusted FDR (default)", "fdr")
+        self.significance_metric.addItem("Unadjusted nominal p-value", "nominal_p")
+        self.significance_metric.currentIndexChanged.connect(self._update_state)
         self.effect = QDoubleSpinBox(); self.effect.setRange(0, 1000000); self.effect.setDecimals(4)
         self.effect_label = QLabel("Minimum absolute effect")
-        form.addRow("FDR threshold", self.fdr); form.addRow(self.effect_label, self.effect)
+        form.addRow("Significance criterion", self.significance_metric)
+        form.addRow("Significance threshold", self.fdr); form.addRow(self.effect_label, self.effect)
+        form.addRow(self._note("Nominal p-values are not corrected for multiple testing. A nonsignificant result does not establish biological equivalence."))
         form.addRow(self._note("The effect threshold changes result classification only. It does not change p-values or BH-adjusted FDR values."))
         self.top_n = QSpinBox(); self.top_n.setRange(1, 100000); self.top_n.setValue(20)
         self.volcano_labels = QSpinBox(); self.volcano_labels.setRange(0, 100000); self.volcano_labels.setValue(20)
@@ -311,6 +344,7 @@ class DifferentialAnalysisPage(QWidget):
         self.transformation.setProperty("user_changed", False)
         self.zero_missing.setProperty("user_changed", False)
         self._check_imputation_packages()
+        self._check_deqms_package()
         design = experimental_design(project) if project else {"quantification_columns": []}
         entries = design["quantification_columns"]
         names = list(dict.fromkeys(str(entry["condition"]) for entry in entries if entry["condition"]))
@@ -358,6 +392,16 @@ class DifferentialAnalysisPage(QWidget):
             self.imputation.model().item(index).setEnabled(available[self.imputation.itemData(index)])
         if not available.get(self.imputation.currentData(), False):
             self.imputation.setCurrentIndex(0)
+    def _check_deqms_package(self):
+        self._deqms_available = False
+        if self.runtime.executable:
+            try:
+                result = run_external((self.runtime.executable, "-e",
+                    'cat(requireNamespace("DEqMS",quietly=TRUE))'), capture_output=True,
+                    text=True, timeout=15, shell=False)
+                self._deqms_available = result.returncode == 0 and result.stdout.strip().upper() == "TRUE"
+            except (OSError, subprocess.TimeoutExpired):
+                pass
     def selected_columns(self):
         return tuple(self.samples.item(row, 2).text() for row in range(self.samples.rowCount())
             if self.samples.item(row, 0).checkState() == Qt.CheckState.Checked)
@@ -398,8 +442,31 @@ class DifferentialAnalysisPage(QWidget):
                 self.transformation.setCurrentIndex(self.transformation.findData(default))
             if not self.zero_missing.property("user_changed"):
                 self.zero_missing.setChecked(family != "other_quantitative")
+        selected = set(self.selected_columns())
+        entries = [entry for entry in experimental_design(self.project)["quantification_columns"]
+            if entry["column"] in selected] if self.project else []
+        notices = []
+        if any(entry.get("value_scale") == "log2" for entry in entries) and self.transformation.currentData() == "log2_positive":
+            notices.append("Values are already log2-scaled; select No transformation.")
+            self.prepare_button.setEnabled(False)
+        if any(entry.get("prior_normalization") == "yes" for entry in entries) and self.normalization.currentData() != "none":
+            notices.append("These values were previously normalized. Additional median centering may duplicate normalization.")
+        if entries and all(entry.get("value_scale") == "unknown" for entry in entries):
+            notices.append("Value scale is unknown; verify it before choosing a transformation.")
+        self.handling_warning.setText("\n".join(notices))
         self.statistics_button.setEnabled(bool(self.project and self.parent_choice.currentData()
-            and self.scale.currentData() and not self.is_running()))
+            and self.scale.currentData() and not self.is_running() and
+            (self.statistical_method.currentData() != "deqms" or
+             (getattr(self, "_deqms_available", False) and self.count_column.currentData() and
+              self.count_type.currentData() and self.count_confirmed.isChecked()))))
+        deqms = self.statistical_method.currentData() == "deqms"
+        if deqms:
+            self.method_readiness.setText("DEqMS is unavailable: install the official R package." if not getattr(self, "_deqms_available", False)
+                else "Select a frozen count column and confirm its peptide/PSM meaning and minimum-across-samples scope.")
+        else:
+            self.method_readiness.setText("limma is selected. BH-FDR is the default criterion; nominal p-values are unadjusted.")
+        for widget in (self.count_column,self.count_type,self.count_confirmed,self.deqms_fit_method):
+            widget.setEnabled(deqms)
 
     def _imputation_changed(self, *_):
         method = self.imputation.currentData()
@@ -418,7 +485,9 @@ class DifferentialAnalysisPage(QWidget):
     def statistics_parameters(self):
         return DifferentialParameters(self.parent_choice.currentData(), self.scale.currentData(),
             self.trend.isChecked(), self.robust.isChecked(), self.fdr.value(), self.effect.value(),
-            self.top_n.value(), self.volcano_labels.value())
+            self.top_n.value(), self.volcano_labels.value(), self.statistical_method.currentData(),
+            self.significance_metric.currentData(), self.count_column.currentData(),
+            self.count_type.currentData(), self.count_confirmed.isChecked(), self.deqms_fit_method.currentData())
 
     def is_running(self):
         return self._running or bool(self.worker and self.worker.isRunning())
@@ -534,6 +603,14 @@ class DifferentialAnalysisPage(QWidget):
         try:
             output = load_preparation(self.project, run_id)
             meta = output["metadata"]
+            self.count_column.blockSignals(True); self.count_column.clear()
+            self.count_column.addItem("Select frozen evidence count", None)
+            evidence_path = output["run_root"] / "input/evidence_columns.csv"
+            if evidence_path.is_file():
+                for name in pd.read_csv(evidence_path, nrows=0).columns:
+                    if name != "feature_id" and "coverage" not in name.casefold():
+                        self.count_column.addItem(name, name)
+            self.count_column.blockSignals(False)
             self.parent_summary.setText(f"{run_id} | {meta['condition_A']} vs {meta['condition_B']} | "
                 f"{meta['transformation']} | {meta['normalization']} | {meta['imputation_method']} | "
                 f"{len(output['tables']['prepared_matrix'])} eligible features")
@@ -558,7 +635,7 @@ class DifferentialAnalysisPage(QWidget):
                 root = Path(self.project.root) / "analyses/Differential/Statistics/runs" / run_id
                 try:
                     meta = json.loads((root / "input/parameters.json").read_text(encoding="utf-8"))
-                    label = f"{meta.get('created_at','')} | {meta.get('condition_A','')} vs {meta.get('condition_B','')} | {meta.get('parent_preparation_run_id','')} | {meta.get('prepared_scale','')} | {run_id}"
+                    label = f"{meta.get('created_at','')} | {meta.get('condition_A','')} vs {meta.get('condition_B','')} | {meta.get('statistical_method','limma')} | {meta.get('parent_preparation_run_id','')} | {meta.get('prepared_scale','')} | {run_id}"
                     load_statistics(self.project, run_id)
                 except Exception:
                     label = f"Incomplete run | {run_id}"
