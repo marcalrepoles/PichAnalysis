@@ -509,7 +509,10 @@ class DifferentialAnalysisPage(QWidget):
     def _show_preparation(self, output):
         self.preparation = output
         meta = output["metadata"]
-        self.prep_summary.setPlainText("\n".join(f"{key.replace('_', ' ').title()}: {value}" for key, value in meta.items()
+        context = (f"Experiment: {meta.get('experiment', {}).get('name') or 'not recorded'} | "
+            f"Dataset: {meta.get('dataset_name') or 'not recorded'} | "
+            f"Organism: {meta.get('organism_name') or 'not recorded'}")
+        self.prep_summary.setPlainText(context + "\n" + "\n".join(f"{key.replace('_', ' ').title()}: {value}" for key, value in meta.items()
             if key in ("run_id", "condition_A", "condition_B", "sample_count_A", "sample_count_B",
                 "quantification_type", "transformation", "normalization", "zero_is_missing",
                 "minimum_observed_per_condition", "imputation_method", "imputation_seed")))

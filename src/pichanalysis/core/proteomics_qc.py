@@ -102,6 +102,8 @@ def _sha(path):
 
 
 def _configured_samples(project, selected_columns):
+    if project.config.get("column_configuration", {}).get("status") == "suggested":
+        raise ProteomicsQCError("Review and save the suggested column configuration before analysis.")
     if not selected_columns: raise NoQuantitativeColumnsError("Select quantitative columns for this QC run.")
     if len(selected_columns) < 2: raise TooFewSamplesError("At least two quantitative samples are required.",
         {"selected_sample_count": len(selected_columns)})
@@ -114,6 +116,9 @@ def _configured_samples(project, selected_columns):
     if len(types) != 1 or "unknown" in types:
         raise MixedQuantificationTypesError("Select one explicitly configured quantification family.", {"types": sorted(types)})
     family = next(iter(types))
+    scales = {configured[name].get("value_scale", "unknown") for name in selected_columns} - {"unknown"}
+    if len(scales) > 1:
+        raise ProteomicsQCError("Selected samples use different value scales. Select compatible quantitative columns.")
     if family not in DEFAULT_TRANSFORMATION:
         raise MixedQuantificationTypesError("Unsupported quantification family.", {"types": [family]})
     rows = []
@@ -125,6 +130,12 @@ def _configured_samples(project, selected_columns):
             raise MissingReplicateError(f"Replicate metadata is missing for {name}.", {"sample": name})
         rows.append({"sample_id": f"S{index:03d}", "column_name": name,
             "condition": str(item["condition"]), "replicate": str(item["replicate"]),
+            "stable_sample_id": item.get("sample_id"), "condition_id": item.get("condition_id"),
+            "replicate_type": item.get("replicate_type"),
+            "biological_replicate": item.get("biological_replicate"),
+            "value_scale": item.get("value_scale"),
+            "prior_normalization": item.get("prior_normalization"),
+            "zero_policy": item.get("zero_policy"),
             "quantification_type": family})
     return pd.DataFrame(rows), family
 
@@ -178,6 +189,9 @@ def _validate_matrix(project, sample_metadata, family, transformation):
 def prepare_qc_run(project, run_id, parameters: QCParameters):
     samples, family = _configured_samples(project, parameters.selected_columns)
     transformation = parameters.transformation or DEFAULT_TRANSFORMATION[family]
+    selected_config = [project.config.get("columns", {})[name] for name in parameters.selected_columns]
+    if any(item.get("value_scale") == "log2" for item in selected_config) and transformation == "log2_positive":
+        raise UnsupportedTransformationError("Selected values are already log2-scaled. Choose no transformation.")
     if transformation not in TRANSFORMATIONS:
         raise UnsupportedTransformationError("Unsupported QC transformation.", {"transformation": transformation})
     if family in {"lfq_intensity", "raw_intensity"} and transformation == "log2p1":
@@ -188,6 +202,9 @@ def prepare_qc_run(project, run_id, parameters: QCParameters):
             raise ProteomicsQCError("Specify zero_is_missing for other quantitative measurements.")
         zero_missing = DEFAULT_ZERO_MISSING[family]
     if not isinstance(zero_missing, bool): raise ProteomicsQCError("zero_is_missing must be Boolean.")
+    if any(item.get("zero_policy") in {"missing", "measured"} and
+           (item["zero_policy"] == "missing") != zero_missing for item in selected_config):
+        raise ProteomicsQCError("The selected zero policy conflicts with the configured sample metadata.")
     matrix, features = _validate_matrix(project, samples, family, transformation)
     run = Path(project.root) / "analyses/Proteomics_QC/runs" / run_id
     provenance = Path(project.root) / "scripts/runs" / f"{run_id}_proteomics_qc"
@@ -200,6 +217,11 @@ def prepare_qc_run(project, run_id, parameters: QCParameters):
     hashes = {name: _sha(run / "input" / name) for name in
         ("quantitative_matrix.csv", "sample_metadata.csv", "feature_metadata.csv")}
     metadata = {"run_id": run_id, "created_at": datetime.now(timezone.utc).isoformat(),
+        "experiment": project.config.get("experiment", {}).copy(),
+        "dataset_id": project.config.get("input", {}).get("dataset_id"),
+        "dataset_name": project.config.get("input", {}).get("dataset_name"),
+        "organism_name": project.config.get("organism_name"),
+        "organism_tax_id": project.config.get("organism_tax_id"),
         "quantification_type": family, "transformation": transformation,
         "zero_is_missing": zero_missing, "sample_count": len(samples), "feature_count": len(features),
         "selected_columns": list(parameters.selected_columns), "conditions": sorted(samples.condition.unique().tolist()),

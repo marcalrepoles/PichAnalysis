@@ -46,6 +46,8 @@ def quantification_types(project: Project) -> list[str]:
 def presence_readiness(project: Project | None, quantification_type: str | None = None) -> PresenceReadiness:
     if project is None:
         return PresenceReadiness(False, "Open a project.")
+    if project.config.get("column_configuration", {}).get("status") == "suggested":
+        return PresenceReadiness(False, "Review and save the suggested column configuration before analysis.")
     design = experimental_design(project)
     if not design["primary_identifier_column"]:
         return PresenceReadiness(False, "Configure a primary identifier.")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+from uuid import uuid4
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -131,7 +132,15 @@ def import_into_project(project: Project, source: Path, sheet: str | None = None
     except (OSError, ProjectError) as error:
         raise ImportError(str(error)) from error
     result = ImportResult(dataframe, original, processed, source.suffix.lower()[1:], selected_sheet)
+    previous = project.config.get("input", {})
+    if previous.get("processed_file"):
+        project.config.setdefault("dataset_history", []).append({
+            "input": previous.copy(), "columns": project.config.get("columns", {}).copy(),
+            "column_configuration": project.config.get("column_configuration", {}).copy(),
+        })
     project.config["input"] = {
+        "dataset_id": uuid4().hex,
+        "dataset_name": source.stem,
         "original_file": project.relative(original),
         "processed_file": project.relative(processed),
         "format": result.source_format,

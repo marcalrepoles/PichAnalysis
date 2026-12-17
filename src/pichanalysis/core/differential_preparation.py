@@ -97,6 +97,8 @@ def _sha(path):
 
 
 def _select_samples(project, parameters):
+    if project.config.get("column_configuration", {}).get("status") == "suggested":
+        raise DifferentialPreparationError("Review and save the suggested column configuration before analysis.")
     entries = experimental_design(project)["quantification_columns"]
     conditions = {str(entry["condition"]).strip() for entry in entries if entry["condition"]}
     if len(conditions) < 2:
@@ -114,6 +116,12 @@ def _select_samples(project, parameters):
     for entry in chosen:
         if not str(entry["condition"]).strip() or not str(entry["replicate"]).strip():
             raise MissingSampleMetadataError("Selected samples require condition and replicate metadata.", {"sample": entry["column"]})
+        if entry.get("replicate_type") == "technical":
+            raise DifferentialPreparationError("Technical replicates cannot be treated as independent biological samples by the current two-condition model. Aggregate them outside this model or select independent biological samples.")
+    biological_groups = [(entry["condition"], entry.get("biological_replicate")) for entry in chosen
+        if entry.get("biological_replicate")]
+    if len(biological_groups) != len(set(biological_groups)):
+        raise DifferentialPreparationError("Multiple selected columns belong to the same biological replicate; the current model cannot treat them as independent observations.")
     counts = {condition: sum(entry["condition"] == condition for entry in chosen)
         for condition in (parameters.condition_a, parameters.condition_b)}
     if min(counts.values()) < 2:
@@ -122,6 +130,9 @@ def _select_samples(project, parameters):
     if len(families) != 1 or "unknown" in families:
         raise MixedQuantificationTypesError("Selected samples use incompatible quantification types.", {"types": sorted(families)})
     family = next(iter(families))
+    scales = {entry.get("value_scale", "unknown") for entry in chosen} - {"unknown"}
+    if len(scales) > 1:
+        raise DifferentialPreparationError("Selected quantitative columns have different value scales. Select compatible samples.")
     if family == "spectral_count":
         raise SpectralCountsUnsupportedError("Spectral-count differential analysis requires a count-based model and is not supported by the current intensity-based differential pipeline.")
     if family == "other_quantitative" and not parameters.other_continuous_confirmed:
@@ -131,6 +142,12 @@ def _select_samples(project, parameters):
     ordered = sorted(chosen, key=lambda entry: 0 if entry["condition"] == parameters.condition_a else 1)
     samples = pd.DataFrame([{"sample_id": f"S{index:03d}", "column_name": entry["column"],
         "condition": entry["condition"], "replicate": entry["replicate"],
+        "stable_sample_id": entry.get("sample_id"), "condition_id": entry.get("condition_id"),
+        "replicate_type": entry.get("replicate_type"),
+        "biological_replicate": entry.get("biological_replicate"),
+        "value_scale": entry.get("value_scale"),
+        "prior_normalization": entry.get("prior_normalization"),
+        "zero_policy": entry.get("zero_policy"),
         "quantification_type": family} for index, entry in enumerate(ordered, 1)])
     return samples, family
 
@@ -222,6 +239,12 @@ def prepare_run(project, run_id, parameters: PreparationParameters):
         raise DifferentialPreparationError("Run ID must be a safe filename component.")
     samples, family = _select_samples(project, parameters)
     transformation, zero_missing = _options(parameters, family)
+    selected_config = [project.config.get("columns", {})[name] for name in samples.column_name]
+    if any(item.get("value_scale") == "log2" for item in selected_config) and transformation == "log2_positive":
+        raise DifferentialPreparationError("Selected values are already log2-scaled. Choose no transformation to avoid applying log2 twice.")
+    if any(item.get("zero_policy") in {"missing", "measured"} and
+           (item["zero_policy"] == "missing") != zero_missing for item in selected_config):
+        raise DifferentialPreparationError("The selected zero policy conflicts with the configured sample metadata.")
     matrix, features, value_counts = _freeze_matrix(project, samples, transformation, zero_missing)
     run = Path(project.root) / "analyses/Differential/Preparation/runs" / run_id
     provenance = Path(project.root) / "scripts/runs" / f"{run_id}_differential_preparation"
@@ -235,6 +258,11 @@ def prepare_run(project, run_id, parameters: PreparationParameters):
         frame.to_csv(run / "input" / name, index=False)
     hashes = {name: _sha(run / "input" / name) for name in paths}
     metadata = {"run_id": run_id, "created_at": datetime.now(timezone.utc).isoformat(),
+        "experiment": project.config.get("experiment", {}).copy(),
+        "dataset_id": project.config.get("input", {}).get("dataset_id"),
+        "dataset_name": project.config.get("input", {}).get("dataset_name"),
+        "organism_name": project.config.get("organism_name"),
+        "organism_tax_id": project.config.get("organism_tax_id"),
         "condition_A": parameters.condition_a, "condition_B": parameters.condition_b,
         "comparison_direction": "Condition A - Condition B on log scale; Condition A / Condition B on linear scale",
         "sample_count_A": int((samples.condition == parameters.condition_a).sum()),

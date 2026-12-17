@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from uuid import uuid4
 from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any
@@ -16,6 +17,7 @@ class ColumnRole(str, Enum):
     IDENTIFIER = "identifier"
     QUANTIFICATION = "quantification"
     ANNOTATION = "annotation"
+    EVIDENCE = "evidence"
     OTHER = "other"
 
 
@@ -32,6 +34,7 @@ ROLE_LABELS = {
     ColumnRole.IDENTIFIER: "Identifier",
     ColumnRole.QUANTIFICATION: "Quantification",
     ColumnRole.ANNOTATION: "Annotation",
+    ColumnRole.EVIDENCE: "Proteomics evidence",
     ColumnRole.OTHER: "Other",
 }
 QUANTIFICATION_LABELS = {
@@ -51,6 +54,13 @@ class ColumnConfig:
     condition: str = ""
     replicate: str = ""
     quantification_type: str = QuantificationType.UNKNOWN.value
+    sample: str = ""
+    replicate_type: str = "unknown"
+    biological_replicate: str = ""
+    value_scale: str = "unknown"
+    prior_normalization: str = "unknown"
+    zero_policy: str = "unknown"
+    missing_policy: str = "blank_is_missing"
     detection: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -104,6 +114,7 @@ def suggest_column(name: str, series: pd.Series) -> ColumnConfig:
     lowered = name.casefold()
     quantitative_hint = any(token in lowered for token in ("intensity", "lfq", "abundance", "quantity", "spectral count"))
     annotation_hint = any(token in lowered for token in ("description", "function", "localization", "coverage", "mass", "molecular weight", "go term"))
+    evidence_hint = any(token in lowered for token in ("peptide", "psm", "razor", "unique peptide", "sequence coverage", "identification score"))
 
     if detection.detected_type != IdentifierType.UNKNOWN and detection.confidence >= 0.55:
         return ColumnConfig(role=ColumnRole.IDENTIFIER.value, identifier_type=detection.detected_type.value, detection=detection_data)
@@ -116,6 +127,8 @@ def suggest_column(name: str, series: pd.Series) -> ColumnConfig:
             quantification_type=_quantification_type(name).value,
             detection=detection_data,
         )
+    if evidence_hint:
+        return ColumnConfig(role=ColumnRole.EVIDENCE.value, detection=detection_data)
     if annotation_hint:
         return ColumnConfig(role=ColumnRole.ANNOTATION.value, detection=detection_data)
     return ColumnConfig(role=ColumnRole.OTHER.value, detection=detection_data)
@@ -145,11 +158,39 @@ def validate_mapping(columns: dict[str, dict[str, Any]]) -> MappingValidation:
         if item.get("detection", {}).get("contains_multiple"):
             warnings.append(f"Column {name} contains cells with multiple identifiers.")
     combinations: dict[tuple[str, str], str] = {}
+    samples: dict[str, str] = {}
+    families: set[str] = set()
+    scales: set[str] = set()
     for name, item in columns.items():
         if item.get("role") != ColumnRole.QUANTIFICATION.value:
             continue
         condition = str(item.get("condition", "")).strip()
         replicate = str(item.get("replicate", "")).strip()
+        sample = str(item.get("sample", "")).strip() or name
+        family = str(item.get("quantification_type", "unknown"))
+        families.add(family)
+        if family not in {kind.value for kind in QuantificationType}:
+            errors.append(f"Column {name} has an unsupported quantification method.")
+        scale = str(item.get("value_scale", "unknown"))
+        if scale not in {"unknown", "linear", "log2"}:
+            errors.append(f"Column {name} has an unsupported value scale.")
+        scales.add(scale)
+        if str(item.get("prior_normalization", "unknown")) not in {"unknown", "none", "yes"}:
+            errors.append(f"Column {name} has an unsupported prior-normalization setting.")
+        if str(item.get("zero_policy", "unknown")) not in {"unknown", "missing", "measured"}:
+            errors.append(f"Column {name} has an unsupported zero policy.")
+        if str(item.get("missing_policy", "blank_is_missing")) != "blank_is_missing":
+            errors.append(f"Column {name} has an unsupported missing-value policy.")
+        replicate_type = str(item.get("replicate_type", "unknown"))
+        if replicate_type not in {"unknown", "biological", "technical"}:
+            errors.append(f"Column {name} has an unsupported replicate type.")
+        if replicate_type == "technical" and not str(item.get("biological_replicate", "")).strip():
+            errors.append(f"Column {name} is technical and needs a biological replicate group.")
+        sample_key = sample.casefold()
+        if sample_key in samples:
+            errors.append(f"Columns {samples[sample_key]} and {name} use the same sample name.")
+        else:
+            samples[sample_key] = name
         if not condition:
             errors.append(f"Column {name} is Quantification but has no condition.")
         if condition and replicate:
@@ -160,12 +201,40 @@ def validate_mapping(columns: dict[str, dict[str, Any]]) -> MappingValidation:
                 )
             else:
                 combinations[key] = name
+    if len(families - {"unknown"}) > 1:
+        warnings.append("Multiple quantification methods are configured; select a compatible family for each analysis.")
+    if len(scales - {"unknown"}) > 1:
+        warnings.append("Multiple value scales are configured; do not combine them in one quantitative analysis.")
+    if "unknown" in families:
+        warnings.append("Some quantification methods are unknown; confirm them before quantitative analysis.")
     return MappingValidation(tuple(errors), tuple(warnings))
 
 
-def save_mapping(project: Project, columns: dict[str, dict[str, Any]]) -> MappingValidation:
+def save_mapping(project: Project, columns: dict[str, dict[str, Any]], metadata: dict[str, str] | None = None) -> MappingValidation:
     validation = validate_mapping(columns)
+    if metadata is not None:
+        experiment_name = str(metadata.get("experiment_name", "")).strip()
+        dataset_name = str(metadata.get("dataset_name", "")).strip()
+        if not experiment_name or not dataset_name:
+            validation = MappingValidation(validation.errors + ("Enter an experiment and dataset name.",), validation.warnings)
+    previous = load_mapping(project)
+    condition_ids = {str(item.get("condition", "")): item["condition_id"]
+        for item in previous.values() if item.get("condition") and item.get("condition_id")}
+    for name, item in columns.items():
+        if item.get("role") == ColumnRole.QUANTIFICATION.value:
+            old = previous.get(name, {})
+            item["sample_id"] = old.get("sample_id") or item.get("sample_id") or uuid4().hex
+            condition = str(item.get("condition", ""))
+            condition_ids.setdefault(condition, item.get("condition_id") or uuid4().hex)
+            item["condition_id"] = condition_ids[condition]
     project.config["columns"] = columns
+    if metadata is not None:
+        project.config["experiment"] = {"id": project.config.get("experiment", {}).get("id") or uuid4().hex,
+            "name": experiment_name}
+        dataset = project.config.setdefault("input", {})
+        dataset["dataset_id"] = dataset.get("dataset_id") or uuid4().hex
+        dataset["dataset_name"] = dataset_name
+    project.config.setdefault("input", {})["confirmed_columns"] = list(columns)
     project.config["column_configuration"] = {
         "status": "valid" if validation.valid else "invalid",
         "errors": list(validation.errors),
@@ -190,6 +259,15 @@ def experimental_design(project: Project) -> dict[str, Any]:
             "condition": item.get("condition", ""),
             "replicate": item.get("replicate", ""),
             "quantification_type": item.get("quantification_type", QuantificationType.UNKNOWN.value),
+            "sample": item.get("sample") or name,
+            "sample_id": item.get("sample_id") or name,
+            "condition_id": item.get("condition_id") or item.get("condition", ""),
+            "replicate_type": item.get("replicate_type", "unknown"),
+            "biological_replicate": item.get("biological_replicate", ""),
+            "value_scale": item.get("value_scale", "unknown"),
+            "prior_normalization": item.get("prior_normalization", "unknown"),
+            "zero_policy": item.get("zero_policy", "unknown"),
+            "missing_policy": item.get("missing_policy", "blank_is_missing"),
         }
         for name, item in columns.items()
         if item.get("role") == ColumnRole.QUANTIFICATION.value
@@ -200,4 +278,7 @@ def experimental_design(project: Project) -> dict[str, Any]:
         "quantification_columns": quantitative,
         "conditions": sorted({item["condition"] for item in quantitative if item["condition"]}),
         "replicates": sorted({item["replicate"] for item in quantitative if item["replicate"]}),
+        "experiment": project.config.get("experiment", {}),
+        "dataset_id": project.config.get("input", {}).get("dataset_id"),
+        "dataset_name": project.config.get("input", {}).get("dataset_name"),
     }

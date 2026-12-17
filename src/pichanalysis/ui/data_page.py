@@ -7,6 +7,8 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QHeaderView, QLabel, QLineEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QFormLayout,
+    QInputDialog,
 )
 
 from ..core.column_mapping import (
@@ -34,16 +36,23 @@ class DataPage(QWidget):
         self.columns.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.columns.horizontalHeader().setStretchLastSection(True)
 
-        self.mapping = QTableWidget(0, 8)
+        self.experiment_name = QLineEdit()
+        self.dataset_name = QLineEdit()
+        self.organism_summary = QLabel("Organism: not configured")
+        self.organism_summary.setWordWrap(True)
+        self.mapping = QTableWidget(0, 16)
         self.mapping.setHorizontalHeaderLabels([
             "Column", "Role", "Primary", "Identifier type", "Condition",
-            "Replicate", "Quantification type", "Detection",
+            "Replicate", "Quantification type", "Detection", "Sample", "Replicate type",
+            "Biological replicate", "Value scale", "Previously normalized", "Zero policy",
+            "Missing values", "Stable sample ID",
         ])
         self.mapping.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.mapping.verticalHeader().setVisible(False)
         self.mapping.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.mapping.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
         self.apply_button = QPushButton("Apply automatic suggestions")
+        self.reuse_button = QPushButton("Reuse previous dataset configuration")
         self.save_button = QPushButton("Save and validate configuration")
         self.status = QLabel("Configuration: Not configured")
         self.status.setWordWrap(True)
@@ -59,9 +68,15 @@ class DataPage(QWidget):
         preview_layout.addWidget(self.columns, 2)
         mapping_page = QWidget()
         mapping_layout = QVBoxLayout(mapping_page)
+        context_form = QFormLayout()
+        context_form.addRow("Experiment", self.experiment_name)
+        context_form.addRow("Dataset", self.dataset_name)
+        mapping_layout.addLayout(context_form)
+        mapping_layout.addWidget(self.organism_summary)
         mapping_layout.addWidget(QLabel("Column configuration — suggestions can be freely corrected."))
         mapping_layout.addWidget(self.mapping)
         mapping_layout.addWidget(self.apply_button)
+        mapping_layout.addWidget(self.reuse_button)
         mapping_layout.addWidget(self.save_button)
         mapping_layout.addWidget(self.status)
         mapping_layout.addWidget(self.design_summary)
@@ -73,7 +88,40 @@ class DataPage(QWidget):
         layout.addWidget(self.summary)
         layout.addWidget(tabs, 1)
         self.apply_button.clicked.connect(self._apply_suggestions)
+        self._history: list[dict[str, Any]] = []
+        self.reuse_button.clicked.connect(self._reuse_previous)
         self.save_button.clicked.connect(lambda: self.save_mapping_requested.emit(self.mapping_values()))
+
+    def set_context(self, project) -> None:
+        self.experiment_name.setText(project.config.get("experiment", {}).get("name") or project.name)
+        self.dataset_name.setText(project.config.get("input", {}).get("dataset_name") or "")
+        organism = project.config.get("organism_name") or "not configured"
+        tax_id = project.config.get("organism_tax_id") or ""
+        self.organism_summary.setText(f"Organism: {organism} {f'({tax_id})' if tax_id else ''}")
+        self._history = list(project.config.get("dataset_history", []))
+        self.reuse_button.setEnabled(bool(self._history))
+
+    def context_values(self) -> dict[str, str]:
+        return {"experiment_name": self.experiment_name.text().strip(),
+            "dataset_name": self.dataset_name.text().strip()}
+
+    def _reuse_previous(self) -> None:
+        if not self._history:
+            return
+        labels = [f"{entry.get('input', {}).get('dataset_name') or entry.get('input', {}).get('original_file') or 'Dataset'} — "
+                  f"{entry.get('input', {}).get('dataset_id') or index}" for index, entry in enumerate(self._history)]
+        selected, accepted = QInputDialog.getItem(self, "Reuse configuration", "Previous dataset:", labels,
+            len(labels)-1, False)
+        if not accepted:
+            return
+        previous = self._history[labels.index(selected)].get("columns", {})
+        current = self.mapping_values()
+        for name in current:
+            if name in previous:
+                current[name] = {**current[name], **previous[name]}
+                current[name].pop("sample_id", None)
+        self.set_mapping(current)
+        self.status.setText("Previous settings loaded for matching columns. Review and confirm before saving.")
 
     @staticmethod
     def _combo(labels: dict[Any, str], selected: str) -> QComboBox:
@@ -119,6 +167,13 @@ class DataPage(QWidget):
             replicate = QLineEdit(str(config.get("replicate", "")))
             replicate.setMaximumWidth(100)
             quantification = self._combo(QUANTIFICATION_LABELS, config.get("quantification_type", QuantificationType.UNKNOWN.value))
+            sample = QLineEdit(str(config.get("sample", "") or name))
+            replicate_type = self._choice({"unknown":"Unknown", "biological":"Biological", "technical":"Technical"}, config.get("replicate_type", "unknown"))
+            biological = QLineEdit(str(config.get("biological_replicate", "")))
+            scale = self._choice({"unknown":"Unknown", "linear":"Linear", "log2":"Log2"}, config.get("value_scale", "unknown"))
+            normalized = self._choice({"unknown":"Unknown", "none":"No", "yes":"Yes"}, config.get("prior_normalization", "unknown"))
+            zero = self._choice({"unknown":"Unknown", "missing":"Missing", "measured":"Measured"}, config.get("zero_policy", "unknown"))
+            missing = self._choice({"blank_is_missing":"Blank / NA is missing"}, config.get("missing_policy", "blank_is_missing"))
             detection = config.get("detection") or {}
             self._detections[name] = detection
             confidence = round(float(detection.get("confidence", 0)) * 100)
@@ -132,6 +187,10 @@ class DataPage(QWidget):
             self.mapping.setCellWidget(row, 5, replicate)
             self.mapping.setCellWidget(row, 6, quantification)
             self.mapping.setItem(row, 7, QTableWidgetItem(detection_text))
+            for column, widget in ((8,sample),(9,replicate_type),(10,biological),(11,scale),
+                                   (12,normalized),(13,zero),(14,missing)):
+                self.mapping.setCellWidget(row,column,widget)
+            self.mapping.setItem(row,15,QTableWidgetItem(str(config.get("sample_id", ""))))
             role.currentIndexChanged.connect(lambda _index, current=row: self._update_row(current))
             primary.toggled.connect(lambda checked, current=row: self._exclusive_primary(current, checked))
             self._update_row(row)
@@ -143,6 +202,8 @@ class DataPage(QWidget):
         self.mapping.cellWidget(row, 2).setEnabled(is_identifier)
         self.mapping.cellWidget(row, 3).setEnabled(is_identifier)
         for column in (4, 5, 6):
+            self.mapping.cellWidget(row, column).setEnabled(is_quantification)
+        for column in range(8,15):
             self.mapping.cellWidget(row, column).setEnabled(is_quantification)
         if not is_identifier:
             self.mapping.cellWidget(row, 2).setChecked(False)
@@ -164,9 +225,24 @@ class DataPage(QWidget):
                 "condition": self.mapping.cellWidget(row, 4).text().strip(),
                 "replicate": self.mapping.cellWidget(row, 5).text().strip(),
                 "quantification_type": self.mapping.cellWidget(row, 6).currentData(),
+                "sample": self.mapping.cellWidget(row, 8).text().strip(),
+                "replicate_type": self.mapping.cellWidget(row, 9).currentData(),
+                "biological_replicate": self.mapping.cellWidget(row, 10).text().strip(),
+                "value_scale": self.mapping.cellWidget(row, 11).currentData(),
+                "prior_normalization": self.mapping.cellWidget(row, 12).currentData(),
+                "zero_policy": self.mapping.cellWidget(row, 13).currentData(),
+                "missing_policy": self.mapping.cellWidget(row, 14).currentData(),
                 "detection": self._detections.get(name),
             }
         return values
+
+    @staticmethod
+    def _choice(labels: dict[str, str], selected: str) -> QComboBox:
+        combo = QComboBox()
+        for value, label in labels.items():
+            combo.addItem(label, value)
+        combo.setCurrentIndex(max(0, combo.findData(selected)))
+        return combo
 
     def _apply_suggestions(self) -> None:
         for row in range(self.mapping.rowCount()):

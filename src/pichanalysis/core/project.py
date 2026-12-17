@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 
 class ProjectError(Exception):
@@ -104,6 +105,7 @@ def create_project(parent: Path, name: str) -> Project:
             "schema_version": 1,
             "application": "PichAnalysis",
             "project_name": clean_name,
+            "experiment": {"id": uuid4().hex, "name": clean_name},
             "created_at": created_at,
             "updated_at": created_at,
             "project_root": ".",

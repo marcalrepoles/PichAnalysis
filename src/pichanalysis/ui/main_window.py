@@ -233,6 +233,7 @@ class MainWindow(QMainWindow):
             )
             mapping = load_mapping(self.project)
             self.data_page.show_result(result, mapping)
+            self.data_page.set_context(self.project)
             if mapping:
                 self.data_page.show_validation(validate_mapping(mapping))
         except Exception as error:
@@ -285,6 +286,7 @@ class MainWindow(QMainWindow):
                         return
             result = import_into_project(self.project, source, sheet)
             self.data_page.show_result(result, load_mapping(self.project))
+            self.data_page.set_context(self.project)
             self.project_page.show_project(self.project)
             self.logger.info("Import completed: %s", result.original_path.name)
             self.navigation.setCurrentRow(1)
@@ -296,7 +298,25 @@ class MainWindow(QMainWindow):
         if not self.project:
             return
         try:
-            validation = save_mapping(self.project, columns)
+            context = self.data_page.context_values()
+            preview = validate_mapping(columns)
+            quantitative = [(name, item) for name, item in columns.items()
+                if item.get("role") == "quantification"]
+            details = [f"Experiment: {context['experiment_name']}",
+                f"Dataset: {context['dataset_name']}",
+                f"Organism: {self.project.config.get('organism_name') or 'not configured'}",
+                f"Identifier: {next((name for name, item in columns.items() if item.get('primary_identifier')), 'not selected')}",
+                "Quantitative samples:"]
+            details.extend(f"• {item.get('sample') or name}: {item.get('condition') or '?'} / "
+                f"replicate {item.get('replicate') or '?'} / {item.get('replicate_type', 'unknown')} / "
+                f"{item.get('quantification_type', 'unknown')} / {item.get('value_scale', 'unknown')}"
+                for name, item in quantitative)
+            if preview.errors:
+                details.extend(["Validation errors:", *preview.errors])
+            if QMessageBox.question(self, "Review experimental configuration",
+                    "\n".join(details) + "\n\nSave this configuration?") != QMessageBox.StandardButton.Yes:
+                return
+            validation = save_mapping(self.project, columns, context)
             self.data_page.show_validation(validation)
             self.logger.info(
                 "Column configuration saved: %s",
@@ -319,6 +339,7 @@ class MainWindow(QMainWindow):
                 return
         try:
             set_organism(self.project, name, tax_id)
+            self.data_page.set_context(self.project)
             self.logger.info("Organism configured: %s (%s)", name.strip(), tax_id.strip())
             self.analyses_page.set_project(self.project)
         except (ValueError, ProjectError) as error:

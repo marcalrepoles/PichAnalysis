@@ -33,6 +33,8 @@ class MappingOutputs:
 def mapping_readiness(project: Project | None) -> AnalysisReadiness:
     if project is None:
         return AnalysisReadiness(False, "Open a project.")
+    if project.config.get("column_configuration", {}).get("status") == "suggested":
+        return AnalysisReadiness(False, "Review and save the suggested column configuration before analysis.")
     if get_organism(project) is None:
         return AnalysisReadiness(False, "Configure the project organism.")
     columns = project.config.get("columns", {})
