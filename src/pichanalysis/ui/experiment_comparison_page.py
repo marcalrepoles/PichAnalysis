@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
 
 from ..core import experiment_comparison as comparison
 from ..core.differential_analysis import list_runs as list_differential_runs
+from ..core.presence_analysis import list_presence_runs
 from ..core.importer import read_table, xlsx_sheets
 
 
@@ -172,6 +173,10 @@ class SourceBox(QWidget):
             path = Path(self.project.root) / "analyses/Differential/Statistics/runs" / run_id / "results/differential_results_all.csv"
             if path.is_file():
                 choices[f"Differential {run_id} / all results"] = (path, f"differential:{run_id}")
+        for run_id in list_presence_runs(self.project):
+            path = Path(self.project.root) / "analyses/presence_absence/runs" / run_id / "tables/classification.csv"
+            if path.is_file():
+                choices[f"Presence {run_id} / classification"] = (path, f"presence:{run_id}")
         if not choices:
             QMessageBox.information(self, "No frozen tables", "No suitable frozen run table is available.")
             return
@@ -236,6 +241,14 @@ class ExperimentComparisonPage(QWidget):
         self.mapping_label = QLabel("No mapping selected. Different ID types will require mapping.")
         self.mapping_button = QPushButton("Select persisted Mapping catalog...")
         self.differential_a, self.differential_b = QComboBox(), QComboBox()
+        self.presence_a, self.presence_b = QComboBox(), QComboBox()
+        self.condition_a_first, self.condition_a_second = QComboBox(), QComboBox()
+        self.condition_b_first, self.condition_b_second = QComboBox(), QComboBox()
+        self.condition_confirmed = QCheckBox("I confirm the biological correspondence of these conditions")
+        self.orientation_b = QComboBox()
+        self.orientation_b.addItem("Same biological direction", "same")
+        self.orientation_b.addItem("Reversed biological direction", "reversed")
+        self.orientation_confirmed = QCheckBox("I confirm this contrast orientation and the matched conditions")
         self.comparable = QCheckBox("These contrasts represent comparable biological directions")
         self.match_a = QCheckBox("Differential run A corresponds to dataset A")
         self.match_b = QCheckBox("Differential run B corresponds to dataset B")
@@ -251,12 +264,19 @@ class ExperimentComparisonPage(QWidget):
         form.addRow("Comparison identity", self.comparison_type)
         form.addRow("Mapping", self.mapping_label)
         form.addRow(self.mapping_button)
+        form.addRow("Presence run A", self.presence_a)
+        form.addRow("Presence run B", self.presence_b)
+        form.addRow("First matched conditions", self._pair(self.condition_a_first, self.condition_b_first))
+        form.addRow("Second matched conditions", self._pair(self.condition_a_second, self.condition_b_second))
+        form.addRow(self.condition_confirmed)
         form.addRow("Differential run A", self.differential_a)
         form.addRow("Differential run B", self.differential_b)
         form.addRow("Contrasts", self.contrasts)
         form.addRow(self.match_a)
         form.addRow(self.match_b)
         form.addRow(self.comparable)
+        form.addRow("Contrast B orientation", self.orientation_b)
+        form.addRow(self.orientation_confirmed)
         form.addRow(self.compare_button)
         form.addRow(self.status)
         self.tabs = QTabWidget()
@@ -267,18 +287,37 @@ class ExperimentComparisonPage(QWidget):
         self.views = {}
         for title, key in (("A only", "a_only"), ("B only", "b_only"),
                 ("Shared", "shared"), ("Ambiguous / Unmapped", "ambiguous"),
-                ("Differential behavior", "differential_comparison")):
+                ("Detection transitions", "qualitative_comparison"),
+                ("Exclusive maintained", "exclusive_maintained"),
+                ("Exclusive inverted", "exclusive_inverted"),
+                ("Differential behavior", "differential_comparison"),
+                ("Not tested", "differential_not_tested"),
+                ("Not comparable", "differential_not_comparable")):
             view = ResultTable(title)
             self.views[key] = view
             self.tabs.addTab(view, title)
+        for key, (a, b) in comparison.DIFFERENTIAL_SET_KEYS.items():
+            view = ResultTable(f"{a} / {b}")
+            self.views[key] = view
+            self.tabs.addTab(view, f"{a[:3]} / {b[:3]}")
+        for key, (a, b) in comparison.QUALITATIVE_SET_KEYS.items():
+            view = ResultTable(f"Detection {a} / {b}")
+            self.views[key] = view
+            self.tabs.addTab(view, f"Det {a[:3]} / {b[:3]}")
         self.graph = QLabel("No graph available.")
         self.graph_choice = QComboBox()
         graph_page = QWidget()
         graph_layout = QVBoxLayout(graph_page)
         graph_layout.addWidget(self.graph_choice)
         graph_layout.addWidget(self.graph, 1)
+        self.export_graph = QPushButton("Export displayed figure...")
+        graph_layout.addWidget(self.export_graph)
+        self.export_graph_data = QPushButton("Export figure data...")
+        graph_layout.addWidget(self.export_graph_data)
         self.tabs.addTab(graph_page, "Graphs")
         self.graph_choice.currentIndexChanged.connect(self._show_graph)
+        self.export_graph.clicked.connect(self._export_graph)
+        self.export_graph_data.clicked.connect(self._export_graph_data)
         exports = QWidget()
         export_layout = QVBoxLayout(exports)
         self.export_workbook = QPushButton("Export consolidated workbook...")
@@ -327,7 +366,23 @@ class ExperimentComparisonPage(QWidget):
         self.load_history.clicked.connect(self._load_history)
         self.differential_a.currentIndexChanged.connect(self._contrast_text)
         self.differential_b.currentIndexChanged.connect(self._contrast_text)
+        self.orientation_b.currentIndexChanged.connect(lambda: self.orientation_confirmed.setChecked(False))
+        self.presence_a.currentIndexChanged.connect(lambda: self._presence_conditions("a"))
+        self.presence_b.currentIndexChanged.connect(lambda: self._presence_conditions("b"))
+        for combo in (self.condition_a_first, self.condition_a_second,
+                      self.condition_b_first, self.condition_b_second):
+            combo.currentIndexChanged.connect(lambda: self.condition_confirmed.setChecked(False))
         self.comparable.setChecked(False)
+
+    @staticmethod
+    def _pair(first, second):
+        widget = QWidget()
+        layout = QHBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(first)
+        layout.addWidget(QLabel("corresponds to"))
+        layout.addWidget(second)
+        return widget
 
     def set_project(self, project):
         self.project = project
@@ -343,9 +398,17 @@ class ExperimentComparisonPage(QWidget):
             if project:
                 for run_id in list_differential_runs(project):
                     combo.addItem(run_id, run_id)
+        for combo in (self.presence_a, self.presence_b):
+            combo.clear(); combo.addItem("None", None)
+            if project:
+                for run_id in list_presence_runs(project):
+                    combo.addItem(run_id, run_id)
+        self.condition_confirmed.setChecked(False)
+        self.orientation_confirmed.setChecked(False)
         self.comparable.setChecked(False)
         self.match_a.setChecked(False)
         self.match_b.setChecked(False)
+        self.orientation_confirmed.setChecked(False)
         self.history.clear()
         if project:
             for run_id in comparison.list_runs(project):
@@ -412,6 +475,24 @@ class ExperimentComparisonPage(QWidget):
         self.match_a.setChecked(False)
         self.match_b.setChecked(False)
 
+    def _presence_conditions(self, side):
+        import json
+        selected = self.presence_a if side == "a" else self.presence_b
+        first = self.condition_a_first if side == "a" else self.condition_b_first
+        second = self.condition_a_second if side == "a" else self.condition_b_second
+        for combo in (first, second):
+            combo.clear()
+        if self.project and selected.currentData():
+            path = Path(self.project.root) / "analyses/presence_absence/runs" / selected.currentData() / "metadata.json"
+            try:
+                names = json.loads(path.read_text(encoding="utf-8"))["conditions"]
+                first.addItems(names); second.addItems(names)
+                if second.count() > 1:
+                    second.setCurrentIndex(1)
+            except (OSError, ValueError, KeyError):
+                pass
+        self.condition_confirmed.setChecked(False)
+
     def _compare(self):
         if not self.project:
             return
@@ -419,7 +500,11 @@ class ExperimentComparisonPage(QWidget):
             spec = comparison.ComparisonSpec(self.source_a.spec(), self.source_b.spec(),
                 self.comparison_type.currentData(), str(self.mapping_path) if self.mapping_path else None,
                 self.differential_a.currentData(), self.differential_b.currentData(),
-                self.comparable.isChecked(), self.match_a.isChecked(), self.match_b.isChecked())
+                self.comparable.isChecked(), self.match_a.isChecked(), self.match_b.isChecked(),
+                self.orientation_b.currentData(), self.presence_a.currentData(), self.presence_b.currentData(),
+                self.condition_a_first.currentText(), self.condition_a_second.currentText(),
+                self.condition_b_first.currentText(), self.condition_b_second.currentText(),
+                self.condition_confirmed.isChecked(), self.orientation_confirmed.isChecked())
             root = comparison.compare(self.project, spec)
             self._display(comparison.load_run(self.project, root.name))
             self.history.insertItem(0, root.name, root.name)
@@ -436,13 +521,28 @@ class ExperimentComparisonPage(QWidget):
         lines = [f"{aliases['a']['alias']} vs {aliases['b']['alias']}",
             *(f"{name}: {value}" for name, value in summary.items())]
         differential = loaded["manifest"].get("differential") or {}
+        presence = loaded["manifest"].get("presence") or {}
+        if presence:
+            for side in ("A", "B"):
+                metadata = presence.get(side) or {}
+                lines.append(f"Presence {side}: {aliases.get('presence_' + side.lower())} | "
+                    f"{metadata.get('quantification_type', '?')} | "
+                    f"{metadata.get('rule_mode', '?')} {metadata.get('rule_value', '?')} | "
+                    f"threshold {metadata.get('threshold', '?')} | "
+                    f"zero is missing: {metadata.get('zero_is_missing', '?')}")
         if differential:
             lines.append(f"Comparable contrasts confirmed: {bool(aliases.get('comparable_contrasts'))}")
             for side in ("A", "B"):
                 metadata = differential.get(side) or {}
                 lines.append(f"Differential {side}: {aliases.get('differential_' + side.lower())} | "
                     f"{metadata.get('condition_A', '?')} - {metadata.get('condition_B', '?')} | "
-                    f"{metadata.get('comparison_direction', 'Condition A - Condition B')}")
+                    f"{metadata.get('comparison_direction', 'Condition A - Condition B')} | "
+                    f"{metadata.get('statistical_method', 'limma')} / {metadata.get('significance_metric', 'fdr')}")
+            if differential.get("method_comparison_warning"):
+                lines.append(differential["method_comparison_warning"])
+            if differential.get("parameter_differences"):
+                lines.append("Differing parameters: " + ", ".join(differential["parameter_differences"]))
+            lines.append("These descriptive classes do not test experiment-by-treatment interaction.")
         self.summary.setText("\n".join(lines))
         for key, view in self.views.items():
             if key == "ambiguous":
@@ -458,7 +558,11 @@ class ExperimentComparisonPage(QWidget):
                 view.set_frame(loaded["tables"].get(key, pd.DataFrame()))
         self.graph_choice.clear()
         for name, filename in (("Membership counts", "membership.png"),
-                ("Differential patterns", "differential_patterns.png")):
+                ("Membership overlap", "overlap.png"),
+                ("Detection transitions", "detection_transitions.png"),
+                ("Differential patterns", "differential_patterns.png"),
+                ("Behavior matrix", "behavior_matrix.png"),
+                ("Effect scatter", "effect_scatter.png")):
             path = loaded["run_root"] / "graphs" / filename
             if path.is_file():
                 self.graph_choice.addItem(name, str(path))
@@ -469,6 +573,31 @@ class ExperimentComparisonPage(QWidget):
     def _show_graph(self):
         path = self.graph_choice.currentData()
         self.graph.setPixmap(QPixmap(path) if path else QPixmap())
+    def _export_graph(self):
+        source = self.graph_choice.currentData()
+        if not source:
+            return
+        target, _ = QFileDialog.getSaveFileName(self, "Export figure", Path(source).name,
+            "PNG image (*.png)")
+        if target:
+            shutil.copy2(source, target)
+    def _export_graph_data(self):
+        if not self.loaded or not self.graph_choice.currentData():
+            return
+        key = {"membership.png": "membership_counts", "overlap.png": "membership_counts",
+            "detection_transitions.png": "detection_transition_counts",
+            "differential_patterns.png": "differential_counts",
+            "behavior_matrix.png": "behavior_matrix",
+            "effect_scatter.png": "effect_scatter_data"}.get(Path(self.graph_choice.currentData()).name)
+        if not key:
+            return
+        source = self.loaded["run_root"] / "tables" / f"{key}.csv"
+        if not source.is_file():
+            return
+        target, _ = QFileDialog.getSaveFileName(self, "Export figure data", source.name,
+            "CSV table (*.csv)")
+        if target:
+            shutil.copy2(source, target)
     def _open_context(self):
         if not self.loaded:
             return

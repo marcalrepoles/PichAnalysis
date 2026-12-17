@@ -262,6 +262,7 @@ def prepare_run(project, run_id, parameters: DifferentialParameters):
         "organism_tax_id": parent_meta.get("organism_tax_id"),
         "comparison_direction": "Condition A - Condition B",
         "prepared_scale": scale, "effect_scale": scale,
+        "quantification_type": parent_meta.get("quantification_type"),
         "preparation_transformation": parent_meta["transformation"],
         "preparation_normalization": parent_meta["normalization"],
         "preparation_imputation": parent_meta["imputation_method"],

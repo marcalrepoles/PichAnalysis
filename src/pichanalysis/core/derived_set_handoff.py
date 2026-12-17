@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from .experiment_comparison import IDENTITY_COLUMNS, ComparisonError, load_run
+from .experiment_comparison import (IDENTITY_COLUMNS, DIFFERENTIAL_SET_KEYS, QUALITATIVE_SET_KEYS,
+    ComparisonError, load_run)
 
 DERIVED_SETS = {
     "a_only": "A only", "b_only": "B only", "shared": "Shared",
@@ -15,7 +16,13 @@ DERIVED_SETS = {
     "opposite_direction": "Opposite direction",
     "significant_only_a": "Significant only in A",
     "significant_only_b": "Significant only in B",
+    "exclusive_maintained": "Exclusive maintained",
+    "exclusive_inverted": "Exclusive inverted",
 }
+DERIVED_SETS.update({key: f"{states[0]} / {states[1]}" for key, states in
+    DIFFERENTIAL_SET_KEYS.items()})
+DERIVED_SETS.update({key: f"Detection {states[0]} / {states[1]}" for key, states in
+    QUALITATIVE_SET_KEYS.items()})
 DESTINATIONS = ("go", "kegg", "reactome", "mitocarta", "mtdna", "domains", "string", "complexes")
 
 
@@ -27,6 +34,9 @@ def prepare(project, comparison_run_id: str, derived_set: str, destination: str)
     frame = loaded["tables"].get(derived_set)
     if frame is None or frame.empty:
         raise ComparisonError("The selected derived set is empty or unavailable.")
+    if "match_basis" in frame and frame.match_basis.astype(str).str.contains(
+            "group membership", regex=False).any():
+        raise ComparisonError("This set contains ambiguous protein-group membership and cannot be handed off automatically.")
     identity = loaded["config"].get("comparison_type")
     column = IDENTITY_COLUMNS.get(identity)
     if column is None:
@@ -41,6 +51,8 @@ def prepare(project, comparison_run_id: str, derived_set: str, destination: str)
     if not entities or "" in entities:
         raise ComparisonError("The derived set has missing comparison identifiers.")
     matched = catalog[catalog[column].astype(str).str.strip().isin(entities)]
+    if matched[column].astype(str).str.strip().duplicated().any():
+        raise ComparisonError("The Mapping catalog resolves a comparison entity to multiple experimental rows.")
     found = set(matched[column].astype(str).str.strip())
     missing = sorted(entities - found)
     if missing:
