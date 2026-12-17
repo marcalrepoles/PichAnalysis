@@ -22,6 +22,20 @@ da_expand <- function(values, n) {
   as.numeric(values)
 }
 
+# Numerical zero for a difference of two fitted group means. This bound covers
+# floating-point roundoff at the data's scale; it is not a biological effect
+# threshold and never changes the fitted coefficient or its test statistics.
+da_direction <- function(effect, matrix) {
+  scale <- apply(matrix, 1, function(values) {
+    finite <- abs(values[is.finite(values)])
+    if (length(finite)) max(finite) else 0
+  })
+  tolerance <- 16 * .Machine$double.eps * scale
+  ifelse(!is.finite(effect), "not_available",
+    ifelse(abs(effect) <= tolerance, "no_difference",
+      ifelse(effect > 0, "higher_in_condition_A", "higher_in_condition_B")))
+}
+
 da_results <- function(matrix, features, samples, fit, condition_a, condition_b,
                        prepared_scale, fdr_threshold, minimum_effect, imputation_summary) {
   n <- nrow(matrix); ids <- rownames(matrix)
@@ -63,12 +77,12 @@ da_results <- function(matrix, features, samples, fit, condition_a, condition_b,
   fdr_significant[is.na(fdr_significant)] <- FALSE
   effect_pass <- tested & abs(effect) >= minimum_effect
   effect_pass[is.na(effect_pass)] <- FALSE
-  combined <- fdr_significant & effect_pass
-  direction <- ifelse(!is.finite(effect),"not_available",
-    ifelse(effect>0,"higher_in_condition_A",ifelse(effect<0,"higher_in_condition_B","no_difference")))
+  direction <- da_direction(effect, matrix)
+  combined <- fdr_significant & effect_pass & direction %in%
+    c("higher_in_condition_A", "higher_in_condition_B")
   classification <- ifelse(!tested,"Not tested",
-    ifelse(combined & effect>0,paste("Significant — higher in",condition_a),
-      ifelse(combined & effect<0,paste("Significant — higher in",condition_b),"Not significant")))
+    ifelse(combined & direction=="higher_in_condition_A",paste("Significant — higher in",condition_a),
+      ifelse(combined & direction=="higher_in_condition_B",paste("Significant — higher in",condition_b),"Not significant")))
   metadata <- features[match(ids,features$feature_id),,drop=FALSE]
   data.frame(metadata,condition_A=condition_a,condition_B=condition_b,
     n_A_model=rowSums(is.finite(matrix[,a,drop=FALSE])),

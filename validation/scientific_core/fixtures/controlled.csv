@@ -1,0 +1,4 @@
+Note,B_2,Protein IDs,A_1,B_1,A_2
+ordinary,22,P1,10,20.0,12.0
+ambiguous group,9,P2;P3,0,8.0,
+A only,0,P4,5,,6.0
