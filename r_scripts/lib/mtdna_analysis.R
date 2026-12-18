@@ -30,6 +30,7 @@ mtdna_sources <- function(evidence,target) {
       fraction_of_target=if(length(target))length(hits)/length(target) else NA_real_,
       entities=paste(hits,collapse=";"),stringsAsFactors=FALSE)
   }))
+  frequency <- frequency[order(-frequency$target_entity_count,frequency$source),,drop=FALSE]
   agreement <- do.call(rbind,lapply(target,function(key) {
     part <- evidence[evidence$entity_key==key,,drop=FALSE]
     origins <- unique(as.character(part$source));categories <- sort(unique(as.character(part$evidence_category)))
@@ -37,6 +38,8 @@ mtdna_sources <- function(evidence,target) {
       go_evidence="Gene Ontology" %in% origins,mtdna_encoded="NCBI mtDNA genome" %in% origins,
       source_count=length(origins),categories=paste(categories,collapse=";"),stringsAsFactors=FALSE)
   }))
+  if(is.null(agreement))agreement <- data.frame(entity_key=character(),mitocarta_evidence=logical(),
+    go_evidence=logical(),mtdna_encoded=logical(),source_count=integer(),categories=character())
   distribution <- data.frame(source_count=0:3,entity_count=as.integer(table(factor(agreement$source_count,levels=0:3))))
   list(frequency=frequency,agreement=agreement,distribution=distribution)
 }

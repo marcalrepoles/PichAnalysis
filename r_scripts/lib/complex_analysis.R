@@ -11,7 +11,7 @@ complex_options <- function(row) {
   }
   if (kind == "protein") return(canonical(as.character(row$uniprot_accession)))
   if (kind == "protein_set" && grepl("^\\[[^]]+\\]$", raw)) {
-    options <- trimws(strsplit(sub("^\\[|\\]$", "", raw), ",", fixed=TRUE)[[1]])
+    options <- trimws(strsplit(gsub("^\\[|\\]$", "", raw), ",", fixed=TRUE)[[1]])
     if (!length(options) || any(!nzchar(options))) stop(paste("Invalid Complex Portal component representation:", raw))
     return(sort(unique(vapply(options, canonical, character(1)))))
   }
