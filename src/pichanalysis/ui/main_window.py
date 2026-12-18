@@ -84,6 +84,8 @@ class MainWindow(QMainWindow):
         self.analyses_page.differential_analysis_page.runtime = self.runtime
         self.analyses_page.gsea_page.runtime = self.runtime
         self.scripts_page = ScriptsPage(r_scripts_dir(required=False), self.runtime)
+        self.scripts_page.selection_changed.connect(self.statusBar().showMessage)
+        self.statusBar().showMessage(self.scripts_page.selection_status.text())
         self.navigation = QListWidget()
         self.navigation.addItems(["Project", "Data", "Analyses", "Database Manager", "Reports", "Scripts / Logs"])
         self.navigation.setFixedWidth(170)
@@ -188,6 +190,7 @@ class MainWindow(QMainWindow):
 
     def _activate_project(self, project: Project, event: str) -> None:
         self.project = project
+        self.runtime.set_project(project.root)
         self._configure_log()
         self.logger.info(event)
         self.project_page.show_project(project)
