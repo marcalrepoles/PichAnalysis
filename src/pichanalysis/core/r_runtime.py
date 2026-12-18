@@ -9,6 +9,7 @@ import tempfile
 import threading
 import uuid
 import json
+from importlib import metadata as package_metadata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -135,20 +136,29 @@ class RRuntime:
                         validate_syntax(self.executable, effective / relative)
             # The exact copied tree is the execution source and the snapshot source.
             outcome = execute(selected)
+            from ..version import __version__
+            dependencies = {}
+            for name in ("pandas", "numpy", "scipy", "statsmodels", "PySide6"):
+                try:
+                    dependencies[name] = package_metadata.version(name)
+                except package_metadata.PackageNotFoundError:
+                    dependencies[name] = None
+            environment = {"pichanalysis": __version__, "python": sys.version.split()[0],
+                "r": self.version(), "dependencies": dependencies}
             execution = project / "scripts" / "executions" / uuid.uuid4().hex
-            write_snapshot(execution, effective, original.name, origin, mode, tuple(map(str, arguments)))
+            write_snapshot(execution, effective, original.name, origin, mode, tuple(map(str, arguments)), environment)
             run_id = safe_run_id(tuple(map(str, arguments)))
             if "--provenance" in arguments:
                 index = arguments.index("--provenance")
                 if index + 1 < len(arguments):
                     candidate = Path(arguments[index + 1])
                     if candidate.resolve().is_relative_to(project.resolve()) and candidate.is_dir():
-                        write_snapshot(candidate, effective, original.name, origin, mode, tuple(map(str, arguments)))
+                        write_snapshot(candidate, effective, original.name, origin, mode, tuple(map(str, arguments)), environment)
             elif run_id:
                 suffix = original.stem.split("_", 1)[-1]
                 candidate = project / "scripts" / "runs" / f"{run_id}_{suffix}"
                 if candidate.is_dir() and not (candidate / "script_provenance.json").exists():
-                    write_snapshot(candidate, effective, original.name, origin, mode, tuple(map(str, arguments)))
+                    write_snapshot(candidate, effective, original.name, origin, mode, tuple(map(str, arguments)), environment)
             if "--run" in arguments:
                 index = arguments.index("--run")
                 if index + 1 < len(arguments):

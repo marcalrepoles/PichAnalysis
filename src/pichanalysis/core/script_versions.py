@@ -147,7 +147,8 @@ def materialize(default_root: Path, project_root: Path, destination: Path, mode:
 
 
 def write_snapshot(destination: Path, effective_root: Path, main_name: str,
-                   origin: dict[str, str], mode: str, args: tuple[str, ...]) -> Path:
+                   origin: dict[str, str], mode: str, args: tuple[str, ...],
+                   environment: dict | None = None) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     scripts = destination / "effective_scripts"
     if scripts.exists():
@@ -157,7 +158,8 @@ def write_snapshot(destination: Path, effective_root: Path, main_name: str,
              for relative, kind in sorted(origin.items())}
     manifest = {"created_at": datetime.now(timezone.utc).isoformat(),
                 "selection": mode, "scientific_validation": "Not established for custom scripts" if mode == "Custom" else "Default scripts",
-                "main_script": main_name, "arguments": list(args), "files": items}
+                "main_script": main_name, "arguments": list(args), "files": items,
+                "environment": environment or {}}
     path = destination / "script_provenance.json"
     path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return path

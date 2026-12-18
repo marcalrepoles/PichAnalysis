@@ -17,8 +17,8 @@ from PySide6.QtCore import QMarginsF, QUrl
 from PySide6.QtGui import QFont, QFontDatabase, QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
 
 
-SCHEMA_VERSION = 1
-GENERATOR_VERSION = "1.0"
+SCHEMA_VERSION = 2
+GENERATOR_VERSION = "1.1"
 NOT_AVAILABLE = "Not available in this historical run"
 MAPPING_LEGACY = "Historical mapping data are not available for safe reconstruction."
 PREVIEW_LIMITS = {10, 20, 50, 100}
@@ -102,7 +102,12 @@ def _safe_relative(root: Path, path: Path) -> str:
 
 def _metadata(outputs) -> dict:
     value = outputs.get("metadata", {}) if isinstance(outputs, dict) else getattr(outputs, "metadata", {})
-    return value if isinstance(value, dict) else {}
+    if isinstance(value, dict) and value:
+        return value
+    if isinstance(outputs, dict):
+        return {name: outputs[name] for name in ("config", "manifest")
+                if isinstance(outputs.get(name), dict)}
+    return {}
 
 
 def _run_root(project, module_id: str, run_id: str, outputs) -> Path:
@@ -127,7 +132,7 @@ def _run_root(project, module_id: str, run_id: str, outputs) -> Path:
 
 def default_sources() -> tuple[SourceAdapter, ...]:
     from .cross_module_integration import default_registry
-    from . import differential_preparation
+    from . import differential_preparation, experiment_comparison, gsea_analysis
 
     labels = {
         "mapping": "Mapping", "presence_absence": "Presence / Absence",
@@ -136,6 +141,8 @@ def default_sources() -> tuple[SourceAdapter, ...]:
         "string": "STRING", "complexes": "Complexes",
         "mtdna_evidence": "mtDNA Evidence", "proteomics_qc": "Proteomics QC",
         "differential": "Differential Statistics",
+        "gsea": "Gene Set Enrichment Analysis",
+        "experiment_comparison": "Experimental and Functional Comparisons",
     }
     # These are the modules' declared output directories, never arbitrary project files.
     directories = {
@@ -151,6 +158,8 @@ def default_sources() -> tuple[SourceAdapter, ...]:
         "mtdna_evidence": ("mapping", "tables", "plots", "evidence", "enrichment"),
         "proteomics_qc": ("tables", "plots"),
         "differential": ("tables", "results", "plots"),
+        "gsea": (".",),
+        "experiment_comparison": ("tables", "plots", "functional"),
     }
     adapters = []
     for adapter in default_registry().values():
@@ -163,6 +172,12 @@ def default_sources() -> tuple[SourceAdapter, ...]:
         differential_preparation.list_runs, differential_preparation.load_run,
         lambda project, run_id, outputs: _run_root(project, "differential_preparation", run_id, outputs),
         ("tables", "plots", "input")))
+    adapters.append(SourceAdapter("gsea", labels["gsea"], gsea_analysis.list_runs,
+        gsea_analysis.load_run, lambda project, run_id, outputs: Path(outputs["root"]), (".",)))
+    adapters.append(SourceAdapter("experiment_comparison", labels["experiment_comparison"],
+        experiment_comparison.list_runs, experiment_comparison.load_run,
+        lambda project, run_id, outputs: Path(outputs["run_root"]),
+        ("tables", "plots", "functional")))
     return tuple(adapters)
 
 
@@ -279,6 +294,12 @@ def _h(value) -> str:
     return html.escape(str(value), quote=True)
 
 
+def _display_value(value) -> str:
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return str(value)
+
+
 def _notes(value: str) -> str:
     return f"<div class='notes'>{_h(value)}</div>" if value.strip() else ""
 
@@ -286,13 +307,126 @@ def _notes(value: str) -> str:
 def _metadata_box(run: SourceRun) -> str:
     metadata = run.metadata
     excluded = {"run_id", "created_at", "started_at", "finished_at"}
-    parameters = [(key, value) for key, value in metadata.items()
-        if key not in excluded and isinstance(value, (str, int, float, bool))][:20]
+    parameters = [(key, _display_value(value)) for key, value in metadata.items()
+        if key not in excluded]
     rows = [("Module", run.label), ("Run ID", run.run_id), ("Run date", run.run_date),
             ("Input lineage", run.input_lineage), ("Database snapshot/version", run.snapshot)]
     rows += [(key.replace("_", " ").title(), value) for key, value in parameters]
     return "<dl class='metadata'>" + "".join(f"<dt>{_h(key)}</dt><dd>{_h(value)}</dd>"
         for key, value in rows) + "</dl>"
+
+
+def _nested_values(metadata: dict, names: tuple[str, ...]) -> list[tuple[str, object]]:
+    found = []
+    def visit(value, prefix=""):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                path = f"{prefix}.{key}" if prefix else str(key)
+                if str(key).lower() in names and item not in (None, "", [], {}):
+                    found.append((path, item))
+                visit(item, path)
+    visit(metadata)
+    return found
+
+
+def _script_provenance(run: SourceRun) -> dict:
+    candidates = [run.source_path / "script_provenance.json"]
+    execution = run.source_path / "script_execution.json"
+    if execution.is_file():
+        try:
+            pointer = json.loads(execution.read_text(encoding="utf-8")).get("snapshot")
+            if pointer:
+                candidates.insert(0, Path(pointer) / "script_provenance.json")
+        except (OSError, ValueError):
+            pass
+    for path in candidates:
+        try:
+            if path.is_file():
+                return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return {}
+
+
+def _methods_html(run: SourceRun) -> str:
+    metadata, provenance = run.metadata, _script_provenance(run)
+    origin = provenance.get("selection") or metadata.get("script_selection") or metadata.get("selection")
+    sentences = [f"The {run.label} analysis used historical run {run.run_id}."]
+    fields = _nested_values(metadata, ("method", "statistical_method", "test", "algorithm",
+        "parameters", "threshold", "fdr_threshold", "alpha", "significance_metric",
+        "database", "snapshot_id", "database_snapshot_id", "versions", "references"))
+    if fields:
+        sentences.append("Recorded historical settings were: " + "; ".join(
+            f"{name.replace('_', ' ')} = {_display_value(value)}" for name, value in fields) + ".")
+    else:
+        sentences.append("No methodological parameters were recorded for this historical run.")
+    sentences.append(f"Script provenance: {origin}." if origin else
+                     "Script provenance (Default/Custom) was not recorded.")
+    if str(origin).lower() == "custom":
+        sentences.append("The effective scripts were Custom; official PichAnalysis methodology is not attributed to this run.")
+    if provenance.get("main_script"):
+        sentences.append(f"Effective main script: {provenance['main_script']}.")
+    return "<h3>Materials and Methods</h3><p>" + _h(" ".join(sentences)) + "</p>"
+
+
+def _copy_reproducibility_package(stage: Path, runs: list[SourceRun]) -> dict:
+    package = stage / "reproducibility_package"
+    package.mkdir()
+    missing = []
+    for number, run in enumerate(runs, 1):
+        target = package / "runs" / f"{number}-{run.module}-{run.run_id}"
+        copied = False
+        for name in ("input", "metadata.json", "parameters.json", "comparison_config.json",
+                     "comparison_manifest.json", "functional_config.json", "functional_manifest.json"):
+            source = run.source_path / name
+            if source.is_dir():
+                shutil.copytree(source, target / name); copied = True
+            elif source.is_file():
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target / name); copied = True
+        provenance = _script_provenance(run)
+        snapshot = None
+        execution = run.source_path / "script_execution.json"
+        if execution.is_file():
+            try:
+                snapshot = Path(json.loads(execution.read_text(encoding="utf-8")).get("snapshot", ""))
+            except (OSError, ValueError):
+                pass
+        script_root = snapshot if snapshot and snapshot.is_dir() else run.source_path
+        for name in ("script_provenance.json", "effective_scripts"):
+            source = script_root / name
+            if source.is_dir():
+                shutil.copytree(source, target / name); copied = True
+            elif source.is_file():
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target / name); copied = True
+        if not provenance:
+            missing.append(f"runs/{target.name}: effective script provenance was not recorded")
+        if not copied:
+            missing.append(f"runs/{target.name}: no frozen inputs, configuration, or scripts were available")
+    environment = {"pichanalysis": NOT_AVAILABLE, "python": NOT_AVAILABLE, "r": NOT_AVAILABLE,
+                   "dependencies": NOT_AVAILABLE}
+    run_environments = {}
+    for run in runs:
+        recorded = _script_provenance(run).get("environment")
+        if isinstance(recorded, dict):
+            run_environments[f"{run.module}/{run.run_id}"] = recorded
+            for key, value in recorded.items():
+                if value not in (None, "") and environment.get(key, NOT_AVAILABLE) == NOT_AVAILABLE:
+                    environment[key] = value
+    instructions = ("Reproduce each run with the frozen inputs and effective scripts under runs/. "
+        "All paths in this manifest are relative to this package. Verify SHA-256 before execution. "
+        "Dependencies marked unavailable must be supplied independently. Package integrity does not "
+        "demonstrate scientific reproduction; validated_by_reexecution is false.")
+    (package / "README.txt").write_text(instructions + "\n", encoding="utf-8")
+    files = [{"path": path.relative_to(package).as_posix(), "sha256": _sha256(path)}
+             for path in sorted(p for p in package.rglob("*") if p.is_file())]
+    manifest = {"schema_version": 1, "status": "Complete" if not missing else "Incomplete",
+        "validated_by_reexecution": False, "environment": environment, "missing": missing,
+        "run_environments": run_environments, "files": files, "instructions": instructions}
+    (package / "reproducibility_manifest.json").write_text(json.dumps(manifest, indent=2,
+        ensure_ascii=False, default=str), encoding="utf-8")
+    return manifest
 
 
 def _write_csv(path: Path, header: tuple[str, ...], rows: list[tuple]) -> None:
@@ -446,7 +580,7 @@ def generate_report(project, config: ReportConfig,
                 artifact_manifest.append(item)
                 artifact_rows.append(tuple(item[key] for key in ("section", "module", "run_id",
                     "artifact_type", "source_file", "source_hash", "bundle_file", "bundle_hash", "display_mode")))
-            sections_html.append(f"<section id='section-{number}'><h2>{_h(run.label)} - {_h(run.run_id)}</h2>{_metadata_box(run)}{''.join(blocks)}"
+            sections_html.append(f"<section id='section-{number}'><h2>{_h(run.label)} - {_h(run.run_id)}</h2>{_methods_html(run)}{_metadata_box(run)}{''.join(blocks)}"
                 + (f"<h3>User notes</h3>{_notes(section.user_notes)}" if section.user_notes.strip() else "") + "</section>")
         _write_csv(stage / "sources.csv", ("module", "run_id", "run_date", "input_lineage",
             "snapshot", "status", "source_path"), source_rows)
@@ -456,6 +590,7 @@ def generate_report(project, config: ReportConfig,
         html_path.write_text(_html_document(config, project, report_id, generated,
             sections_html, selected, artifact_manifest), encoding="utf-8")
         _render_pdf(html_path, stage / "report.pdf")
+        reproducibility = _copy_reproducibility_package(stage, selected)
         manifest = {"schema_version": SCHEMA_VERSION, "generator_version": GENERATOR_VERSION,
             "report_id": report_id, "status": "Ready", "generation_timestamp": generated,
             "project": str(project.root), "report_configuration": asdict(config),
@@ -463,6 +598,7 @@ def generate_report(project, config: ReportConfig,
                 run_date=run.run_date, input_lineage=run.input_lineage,
                 database_snapshot=run.snapshot, metadata=run.metadata) for run in selected],
             "selected_artifacts": artifact_manifest,
+            "reproducibility_package": reproducibility,
             "bundle_hashes": {name: _sha256(stage / name) for name in
                 ("report.html", "report.pdf", "report_config.json", "sources.csv", "artifacts.csv")}}
         (stage / "report_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False,
@@ -518,6 +654,12 @@ def load_report(project, report_id: str) -> dict:
     for item in manifest["selected_artifacts"]:
         if item["bundle_file"] and _sha256(folder / item["bundle_file"]) != item["bundle_hash"]:
             raise ReportError("bundle_corrupt", "Historical attachment failed SHA-256.")
+    reproduction = manifest.get("reproducibility_package")
+    if reproduction:
+        for item in reproduction.get("files", []):
+            path = folder / "reproducibility_package" / item["path"]
+            if not path.is_file() or _sha256(path) != item["sha256"]:
+                raise ReportError("bundle_corrupt", "Reproducibility package failed SHA-256 validation.")
     return {"path": folder, "manifest": manifest,
         "html": folder / "report.html", "pdf": folder / "report.pdf"}
 
