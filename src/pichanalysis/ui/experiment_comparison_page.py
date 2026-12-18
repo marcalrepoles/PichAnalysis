@@ -94,11 +94,13 @@ class ResultTable(QWidget):
 
 class SourceBox(QWidget):
     config_changed = Signal()
+    project_changed = Signal()
 
     def __init__(self, side: str):
         super().__init__()
         self.side = side
         self.project = None
+        self.active_project = None
         self.path: Path | None = None
         self.sheet: str | None = None
         self.source_kind = "external"
@@ -107,7 +109,12 @@ class SourceBox(QWidget):
         self.location = QLabel("No table selected.")
         self.location.setWordWrap(True)
         self.browse = QPushButton("Select file...")
+        self.other_project = QPushButton("Locate another PichAnalysis project...")
+        self.active_project_button = QPushButton("Use open project")
+        self.project_details = QLabel("Source project: none")
+        self.project_details.setWordWrap(True)
         self.current = QPushButton("Use current project dataset")
+        self.select_dataset = QPushButton("Select source project dataset...")
         self.frozen = QPushButton("Select frozen run table...")
         self.column = QComboBox()
         self.kind = QComboBox()
@@ -121,34 +128,71 @@ class SourceBox(QWidget):
         form = QFormLayout(self)
         form.addRow("Alias", self.alias)
         form.addRow("Source", self.location)
+        form.addRow("Source project", self.project_details)
         buttons = QHBoxLayout()
         buttons.addWidget(self.browse)
         buttons.addWidget(self.current)
+        buttons.addWidget(self.select_dataset)
         buttons.addWidget(self.frozen)
         form.addRow(buttons)
+        project_buttons = QHBoxLayout()
+        project_buttons.addWidget(self.active_project_button)
+        project_buttons.addWidget(self.other_project)
+        form.addRow(project_buttons)
         form.addRow("Identifier column", self.column)
         form.addRow("Identifier type", self.kind)
         form.addRow("Suggested configuration", self.inference)
         form.addRow(self.confirmed)
         self.browse.clicked.connect(self._browse)
+        self.other_project.clicked.connect(self._other_project)
+        self.active_project_button.clicked.connect(self._active_project)
         self.current.clicked.connect(self._current)
+        self.select_dataset.clicked.connect(self._select_dataset)
         self.frozen.clicked.connect(self._frozen)
         self.column.currentIndexChanged.connect(lambda: self.confirmed.setChecked(False))
         self.kind.currentIndexChanged.connect(lambda: self.confirmed.setChecked(False))
         self.kind.currentIndexChanged.connect(lambda _index: self.config_changed.emit())
 
     def set_project(self, project):
+        self.active_project = project
+        self.set_source_project(project)
+
+    def set_source_project(self, project):
         self.project = project
         self.current.setEnabled(bool(project and project.config.get("input", {}).get("processed_file")))
+        self.select_dataset.setEnabled(bool(project))
         self.frozen.setEnabled(bool(project))
         self.path = None
         self.location.setText("No table selected.")
         self.confirmed.setChecked(False)
+        if project:
+            config = getattr(project, "config", {})
+            self.project_details.setText(f"{project.root} | experiment: "
+                f"{config.get('experiment', {}).get('name', 'unknown')} | "
+                f"dataset: {config.get('input', {}).get('processed_file') or 'none'} | "
+                f"organism: {config.get('organism_name') or 'unknown'} "
+                f"({config.get('organism_tax_id') or 'unknown tax ID'})")
+        else:
+            self.project_details.setText("Source project: none")
+        self.project_changed.emit()
+
+    def _active_project(self):
+        self.set_source_project(self.active_project)
+
+    def _other_project(self):
+        path = QFileDialog.getExistingDirectory(self, "Select PichAnalysis source project")
+        if path:
+            from ..core.project import open_project
+            try:
+                self.set_source_project(open_project(Path(path)))
+            except Exception as error:
+                QMessageBox.warning(self, "Source project unavailable", str(error))
 
     def _browse(self):
         path, _ = QFileDialog.getOpenFileName(self, f"Select dataset {self.side}", "",
             "Tables (*.csv *.tsv *.xlsx)")
         if path:
+            self.set_source_project(None)
             self.set_source(Path(path))
 
     def _current(self):
@@ -156,6 +200,22 @@ class SourceBox(QWidget):
             relative = self.project.config.get("input", {}).get("processed_file")
             if relative:
                 self.set_source(Path(self.project.root) / relative, source_kind="project")
+
+    def _select_dataset(self):
+        if not self.project:
+            return
+        paths = sorted(path for folder in ("input/processed", "input/original")
+            for path in (Path(self.project.root) / folder).glob("*")
+            if path.is_file() and path.suffix.lower() in {".csv", ".tsv", ".xlsx"})
+        if not paths:
+            QMessageBox.information(self, "No project datasets",
+                "Import a dataset in the selected source project first.")
+            return
+        labels = [str(path.relative_to(self.project.root)) for path in paths]
+        label, accepted = QInputDialog.getItem(self, "Select source project dataset",
+            f"Dataset {self.side}", labels, 0, False)
+        if accepted:
+            self.set_source(paths[labels.index(label)], source_kind="project")
 
     def _frozen(self):
         if not self.project:
@@ -196,6 +256,24 @@ class SourceBox(QWidget):
                     return
         frame, selected = comparison._read_source(path, selected)
         self.path, self.sheet, self.source_kind, self.preview = path, selected, source_kind, frame
+        if source_kind == "external":
+            self.project_details.setText("External table | no PichAnalysis project metadata")
+        elif self.project and source_kind.startswith("differential:"):
+            from ..core.differential_analysis import load_run
+            metadata = load_run(self.project, source_kind.split(":", 1)[1])["metadata"]
+            self.project_details.setText(f"{self.project.root} | experiment: "
+                f"{metadata.get('experiment', {}).get('name', 'unknown')} | "
+                f"dataset: {metadata.get('dataset_name') or metadata.get('dataset_id') or 'unknown'} | "
+                f"organism: {metadata.get('organism_name') or 'unknown'} | "
+                f"method: {metadata.get('statistical_method', 'limma')} | "
+                f"{metadata.get('condition_A')} - {metadata.get('condition_B')}")
+        elif self.project and source_kind.startswith("presence:"):
+            import json
+            metadata = json.loads((Path(self.project.root) / "analyses/presence_absence/runs" /
+                source_kind.split(":", 1)[1] / "metadata.json").read_text(encoding="utf-8"))
+            self.project_details.setText(f"{self.project.root} | Presence run "
+                f"{source_kind.split(':', 1)[1]} | conditions: {', '.join(metadata.get('conditions', []))} | "
+                f"method: {metadata.get('quantification_type', 'unknown')}")
         self.location.setText(str(path) + (f" | sheet: {selected}" if selected else ""))
         self.column.clear()
         self.column.addItems([str(column) for column in frame.columns])
@@ -219,7 +297,7 @@ class SourceBox(QWidget):
             raise comparison.ComparisonError(f"Confirm dataset {self.side} source, column and type.")
         return comparison.TableSpec(str(self.path), self.column.currentText(),
             self.kind.currentData(), self.sheet, self.alias.text().strip() or f"Dataset {self.side}",
-            self.source_kind)
+            self.source_kind, str(self.project.root) if self.project and self.source_kind != "external" else None)
 
 
 class ExperimentComparisonPage(QWidget):
@@ -255,6 +333,8 @@ class ExperimentComparisonPage(QWidget):
         self.contrasts = QLabel("Select two persisted Differential runs to review their contrasts.")
         self.contrasts.setWordWrap(True)
         self.compare_button = QPushButton("Compare")
+        self.storage = QLabel("Comparison destination: open project")
+        self.storage.setWordWrap(True)
         self.status = QLabel("Select two independent datasets.")
         self.status.setWordWrap(True)
         setup = QWidget()
@@ -278,6 +358,7 @@ class ExperimentComparisonPage(QWidget):
         form.addRow("Contrast B orientation", self.orientation_b)
         form.addRow(self.orientation_confirmed)
         form.addRow(self.compare_button)
+        form.addRow(self.storage)
         form.addRow(self.status)
         self.tabs = QTabWidget()
         self.tabs.addTab(setup, "Setup")
@@ -361,6 +442,8 @@ class ExperimentComparisonPage(QWidget):
         self.mapping_button.clicked.connect(self._select_mapping)
         self.source_a.config_changed.connect(self._refresh_identity_options)
         self.source_b.config_changed.connect(self._refresh_identity_options)
+        self.source_a.project_changed.connect(self._refresh_source_runs)
+        self.source_b.project_changed.connect(self._refresh_source_runs)
         self.compare_button.clicked.connect(self._compare)
         self.export_workbook.clicked.connect(self._export_workbook)
         self.load_history.clicked.connect(self._load_history)
@@ -392,17 +475,7 @@ class ExperimentComparisonPage(QWidget):
         self.mapping_label.setText("No mapping selected. Different ID types will require mapping.")
         self.source_a.set_project(project)
         self.source_b.set_project(project)
-        for combo in (self.differential_a, self.differential_b):
-            combo.clear()
-            combo.addItem("None", None)
-            if project:
-                for run_id in list_differential_runs(project):
-                    combo.addItem(run_id, run_id)
-        for combo in (self.presence_a, self.presence_b):
-            combo.clear(); combo.addItem("None", None)
-            if project:
-                for run_id in list_presence_runs(project):
-                    combo.addItem(run_id, run_id)
+        self._refresh_source_runs()
         self.condition_confirmed.setChecked(False)
         self.orientation_confirmed.setChecked(False)
         self.comparable.setChecked(False)
@@ -415,6 +488,19 @@ class ExperimentComparisonPage(QWidget):
                 self.history.addItem(run_id, run_id)
         self._refresh_identity_options()
         self.status.setText("Select two independent datasets." if project else "Open a project.")
+        self.storage.setText(f"Comparison stored in open project: {project.root}" if project else
+            "Comparison destination: open a project")
+
+    def _refresh_source_runs(self):
+        for source, differential, presence in ((self.source_a, self.differential_a, self.presence_a),
+                                                (self.source_b, self.differential_b, self.presence_b)):
+            differential.clear(); differential.addItem("None", None)
+            presence.clear(); presence.addItem("None", None)
+            if source.project:
+                for run_id in list_differential_runs(source.project):
+                    differential.addItem(run_id, run_id)
+                for run_id in list_presence_runs(source.project):
+                    presence.addItem(run_id, run_id)
 
     def _refresh_identity_options(self):
         choices = (("Original identifier", "original"), ("UniProt", "uniprot"),
@@ -462,12 +548,15 @@ class ExperimentComparisonPage(QWidget):
             return
         from ..core.differential_analysis import load_run
         lines = []
-        for side, combo in (("A", self.differential_a), ("B", self.differential_b)):
+        for side, source, combo in (("A", self.source_a, self.differential_a),
+                                     ("B", self.source_b, self.differential_b)):
             if combo.currentData():
                 try:
-                    meta = load_run(self.project, combo.currentData())["metadata"]
+                    meta = load_run(source.project, combo.currentData())["metadata"]
                     lines.append(f"Run {side}: {meta.get('condition_A', '?')} − "
-                        f"{meta.get('condition_B', '?')} | {meta.get('comparison_direction', 'Condition A - Condition B')}")
+                        f"{meta.get('condition_B', '?')} | {meta.get('comparison_direction', 'Condition A - Condition B')} | "
+                        f"{meta.get('statistical_method', 'limma')} / {meta.get('significance_metric', 'fdr')} | "
+                        f"threshold {meta.get('fdr_threshold', '?')} | effect {meta.get('minimum_absolute_effect', '?')}")
                 except Exception as error:
                     lines.append(f"Run {side}: unavailable ({error})")
         self.contrasts.setText("\n".join(lines) if lines else "No Differential runs selected.")
@@ -482,8 +571,9 @@ class ExperimentComparisonPage(QWidget):
         second = self.condition_a_second if side == "a" else self.condition_b_second
         for combo in (first, second):
             combo.clear()
-        if self.project and selected.currentData():
-            path = Path(self.project.root) / "analyses/presence_absence/runs" / selected.currentData() / "metadata.json"
+        source = self.source_a if side == "a" else self.source_b
+        if source.project and selected.currentData():
+            path = Path(source.project.root) / "analyses/presence_absence/runs" / selected.currentData() / "metadata.json"
             try:
                 names = json.loads(path.read_text(encoding="utf-8"))["conditions"]
                 first.addItems(names); second.addItems(names)

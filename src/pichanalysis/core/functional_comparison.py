@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .experiment_comparison import load_run as load_base
+from .experiment_comparison import load_run as load_base, source_project, project_identity, sha256
 
 
 class FunctionalComparisonError(ValueError):
@@ -40,6 +40,8 @@ class FunctionalSpec:
     module: str
     run_a: str
     run_b: str
+    source_project_a: str | None = None
+    source_project_b: str | None = None
 
 
 def _safe(value: str) -> str:
@@ -356,8 +358,20 @@ def compare(project, spec: FunctionalSpec) -> Path:
     _safe(spec.run_a)
     _safe(spec.run_b)
     base = load_base(project, spec.comparison_run_id)
-    meta_a, tables_a = _source(project, spec.module, spec.run_a)
-    meta_b, tables_b = _source(project, spec.module, spec.run_b)
+    projects = (source_project(project, spec.source_project_a),
+                source_project(project, spec.source_project_b))
+    identities = (project_identity(projects[0]), project_identity(projects[1]))
+    taxa = [str(item.get("organism_tax_id") or "").strip() for item in identities]
+    if (Path(projects[0].root).resolve() != Path(projects[1].root).resolve() and not all(taxa)):
+        raise FunctionalComparisonError("Confirm matching organism tax IDs in both source projects before cross-project functional comparison.")
+    if all(taxa) and taxa[0] != taxa[1]:
+        raise FunctionalComparisonError("Source organisms differ; matching labels alone cannot establish functional identity.")
+    meta_a, tables_a = _source(projects[0], spec.module, spec.run_a)
+    meta_b, tables_b = _source(projects[1], spec.module, spec.run_b)
+    run_taxa = [str(meta.get("organism_tax_id") or meta.get("tax_id") or "").strip()
+        for meta in (meta_a, meta_b)]
+    if all(run_taxa) and run_taxa[0] != run_taxa[1]:
+        raise FunctionalComparisonError("Functional source organisms differ; matching IDs are insufficient.")
     if spec.module == "string" and _first(meta_a, ("network_type",)) != _first(meta_b, ("network_type",)):
         raise FunctionalComparisonError("Not directly comparable: STRING network types differ.")
     snap_a, snap_b = _snapshot(meta_a), _snapshot(meta_b)
@@ -382,6 +396,19 @@ def compare(project, spec: FunctionalSpec) -> Path:
     identifier = f"{now.strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     root = base["run_root"] / "functional" / spec.module / identifier
     root.mkdir(parents=True, exist_ok=False)
+    for side, metadata, tables, identity in (("a", meta_a, tables_a, identities[0]),
+                                             ("b", meta_b, tables_b, identities[1])):
+        folder = root / "inputs" / f"source_{side}"
+        folder.mkdir(parents=True)
+        (folder / "metadata.json").write_text(json.dumps(metadata, indent=2, default=str) + "\n",
+            encoding="utf-8")
+        (folder / "project_identity.json").write_text(json.dumps(identity, indent=2, default=str) + "\n",
+            encoding="utf-8")
+        for unit, values in tables.items():
+            unit_folder = folder / re.sub(r"[^a-z0-9]+", "_", unit.lower()).strip("_")
+            unit_folder.mkdir()
+            for name, frame in values.items():
+                frame.to_csv(unit_folder / f"{name}.csv", index=False)
     counts = {}
     for unit in UNITS[spec.module]:
         if unit not in tables_a or unit not in tables_b:
@@ -404,6 +431,7 @@ def compare(project, spec: FunctionalSpec) -> Path:
     if not counts:
         raise FunctionalComparisonError("Incomplete run: no comparable persisted units.")
     config = asdict(spec) | {"snapshot_A": snap_a, "snapshot_B": snap_b,
+        "source_projects": {"A": identities[0], "B": identities[1]},
         "parameters": parameters, "input_lineages": lineages,
         "source_metadata_A": meta_a, "source_metadata_B": meta_b,
         "comparison_identity": base["config"].get("comparison_type"), "warnings": warnings}
@@ -416,8 +444,13 @@ def compare(project, spec: FunctionalSpec) -> Path:
             for label in ("master", "a_only", "b_only", "shared", "members", "enrichment"):
                 pd.read_csv(folder / f"{label}.csv").to_excel(writer,
                     sheet_name=f"{unit[:18]} {label[:10]}"[:31], index=False)
+    hashes = {str(path.relative_to(root)).replace("\\", "/"): sha256(path)
+        for path in (root / "inputs").rglob("*") if path.is_file()}
+    output_hashes = {str(path.relative_to(root)).replace("\\", "/"): sha256(path)
+        for path in root.rglob("*") if path.is_file() and not path.is_relative_to(root / "inputs")}
     (root / "functional_manifest.json").write_text(json.dumps({"status": "Ready",
         "created_at": now.isoformat(), "units": list(counts), "counts": counts,
+        "input_hashes": hashes, "output_hashes": output_hashes,
         "source_comparison_run": spec.comparison_run_id}, indent=2) + "\n", encoding="utf-8")
     return root
 
@@ -436,6 +469,11 @@ def load_functional(project, comparison_run_id: str, module: str, functional_run
     manifest = json.loads((root / "functional_manifest.json").read_text(encoding="utf-8"))
     if manifest.get("status") != "Ready":
         raise FunctionalComparisonError("Incomplete functional comparison.")
+    for relative, expected in (manifest.get("input_hashes", {}) |
+                               manifest.get("output_hashes", {})).items():
+        candidate = (root / relative).resolve()
+        if not candidate.is_relative_to(root.resolve()) or not candidate.is_file() or sha256(candidate) != expected:
+            raise FunctionalComparisonError("Frozen functional source integrity mismatch.")
     tables = {}
     for unit in manifest["units"]:
         folder = root / re.sub(r"[^a-z0-9]+", "_", unit.lower()).strip("_")

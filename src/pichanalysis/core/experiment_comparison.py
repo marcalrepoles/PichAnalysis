@@ -62,6 +62,7 @@ class TableSpec:
     sheet: str | None = None
     alias: str = ""
     source_kind: str = "external"
+    source_project: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,27 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def source_project(current, path: str | None):
+    if not path or Path(path).resolve() == Path(current.root).resolve():
+        return current
+    from .project import open_project
+    try:
+        return open_project(Path(path))
+    except Exception as error:
+        raise ComparisonError(f"Source project is unavailable or invalid: {error}") from error
+
+
+def project_identity(project) -> dict:
+    root = Path(project.root).resolve()
+    config = getattr(project, "config", {})
+    config_path = root / "project.json"
+    return {"source_root": str(root), "project_name": config.get("project_name"),
+        "project_sha256": sha256(config_path) if config_path.is_file() else None,
+        "experiment": config.get("experiment", {}), "dataset_id": config.get("input", {}).get("dataset_id"),
+        "dataset": config.get("input", {}).get("processed_file"),
+        "organism_name": config.get("organism_name"), "organism_tax_id": config.get("organism_tax_id")}
 
 
 def suggestions(frame: pd.DataFrame) -> dict:
@@ -499,6 +521,26 @@ def _effect_graph(frame: pd.DataFrame, path: Path, reverse_b: bool) -> pd.DataFr
 
 
 def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path:
+    projects = (source_project(project, spec.a.source_project),
+                source_project(project, spec.b.source_project))
+    for item, source in zip((spec.a, spec.b), projects):
+        if item.source_kind != "external" and not Path(item.path).resolve().is_relative_to(
+                Path(source.root).resolve()):
+            raise ComparisonError("The selected source table is outside its declared PichAnalysis project.")
+    identities = tuple(project_identity(source) if item.source_kind != "external" else
+        {"source_root": None, "source_kind": "external table", "project_name": None,
+         "experiment": {}, "dataset": str(item.path), "organism_tax_id": None}
+        for item, source in zip((spec.a, spec.b), projects))
+    for item, identity in zip((spec.a, spec.b), identities):
+        identity["selected_table"] = str(Path(item.path).resolve())
+        if item.source_kind == "project":
+            identity["dataset"] = Path(item.path).name
+    taxa = [str(item.get("organism_tax_id") or "").strip() for item in identities]
+    if (all(item.source_kind != "external" for item in (spec.a, spec.b)) and
+            Path(projects[0].root).resolve() != Path(projects[1].root).resolve() and not all(taxa)):
+        raise ComparisonError("Confirm matching organism tax IDs in both source projects before cross-project identifier comparison.")
+    if all(taxa) and taxa[0] != taxa[1]:
+        raise ComparisonError("Source organisms differ. Textually matching identifiers do not establish biological identity.")
     kind = canonical_type(spec.comparison_type)
     if kind not in set(IDENTITY_COLUMNS) | {"original"}:
         raise ComparisonError("Select a supported comparison identity.")
@@ -521,6 +563,11 @@ def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path
                                         (spec.b, spec.differential_b, spec.differential_match_b)):
             if side.source_kind.startswith("differential:") and side.source_kind != f"differential:{differential_run_id}":
                 raise ComparisonError("Selected Differential run does not match the frozen table source.")
+            if side.source_kind.startswith("differential:"):
+                source = projects[0] if side is spec.a else projects[1]
+                expected = Path(source.root) / "analyses/Differential/Statistics/runs" / differential_run_id / "results/differential_results_all.csv"
+                if Path(side.path).resolve() != expected.resolve():
+                    raise ComparisonError("The selected table does not belong to the confirmed Differential run.")
             if not confirmed and side.source_kind != f"differential:{differential_run_id}":
                 raise ComparisonError("Confirm that each Differential run corresponds to its dataset.")
     presence_sources = None
@@ -528,10 +575,10 @@ def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path
         if not spec.condition_correspondence_confirmed:
             raise ComparisonError("Confirm the biological correspondence of the selected Presence conditions.")
         presence_sources = []
-        for side, presence_run_id, first, second in ((spec.a, spec.presence_a, spec.condition_a_first,
-                spec.condition_a_second), (spec.b, spec.presence_b, spec.condition_b_first,
+        for side, source, presence_run_id, first, second in ((spec.a, projects[0], spec.presence_a, spec.condition_a_first,
+                spec.condition_a_second), (spec.b, projects[1], spec.presence_b, spec.condition_b_first,
                 spec.condition_b_second)):
-            root_path = Path(project.root) / "analyses/presence_absence/runs" / presence_run_id
+            root_path = Path(source.root) / "analyses/presence_absence/runs" / presence_run_id
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", presence_run_id) or not root_path.is_dir():
                 raise ComparisonError("Selected Presence run is unavailable. Produce it in Presence/Absence.")
             if side.source_kind != f"presence:{presence_run_id}":
@@ -573,10 +620,28 @@ def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path
         presence_meta = {"A": presence_sources[0][1], "B": presence_sources[1][1],
             "condition_correspondence": [spec.condition_a_first, spec.condition_b_first,
                 spec.condition_a_second, spec.condition_b_second]}
+        for identity, (_, metadata) in zip(identities, presence_sources):
+            identity["presence_input_file"] = metadata.get("input_file")
+            identity["presence_run_id"] = metadata.get("run_id")
     differential_meta = None
+    differential_outputs = None
     if spec.differential_a and spec.differential_b:
         from .differential_analysis import load_run
-        output_a, output_b = load_run(project, spec.differential_a), load_run(project, spec.differential_b)
+        output_a, output_b = load_run(projects[0], spec.differential_a), load_run(projects[1], spec.differential_b)
+        differential_taxa = [str(output["metadata"].get("organism_tax_id") or "").strip()
+            for output in (output_a, output_b)]
+        if all(differential_taxa) and differential_taxa[0] != differential_taxa[1]:
+            raise ComparisonError("Differential source organisms differ; matching identifiers are insufficient.")
+        differential_outputs = (output_a, output_b)
+        for identity, output, selected_run in zip(identities, differential_outputs,
+                                                  (spec.differential_a, spec.differential_b)):
+            metadata = output["metadata"]
+            identity["differential_run_id"] = selected_run
+            identity["experiment"] = metadata.get("experiment") or identity.get("experiment", {})
+            identity["dataset_id"] = metadata.get("dataset_id") or identity.get("dataset_id")
+            identity["dataset"] = metadata.get("dataset_name") or identity.get("dataset")
+            identity["organism_name"] = metadata.get("organism_name") or identity.get("organism_name")
+            identity["organism_tax_id"] = metadata.get("organism_tax_id") or identity.get("organism_tax_id")
         diff, conflicts = compare_differential(output_a["tables"]["all_results"],
             output_b["tables"]["all_results"], set(master.comparison_entity),
             spec.comparable_contrasts, kind, spec.contrast_orientation_b)
@@ -671,6 +736,20 @@ def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path
                 destination.mkdir()
                 shutil.copy2(source_root / "metadata.json", destination / "metadata.json")
                 shutil.copy2(source_root / "tables/condition_detection.csv", destination / "condition_detection.csv")
+        for side, item, source in zip(("a", "b"), (spec.a, spec.b), projects):
+            config_path = Path(source.root) / "project.json"
+            if item.source_kind != "external" and config_path.is_file():
+                destination = root / "inputs" / f"source_{side}"
+                destination.mkdir()
+                shutil.copy2(config_path, destination / "project.json")
+        if differential_outputs:
+            for side, output in zip(("a", "b"), differential_outputs):
+                destination = root / "inputs" / f"differential_{side}"
+                destination.mkdir()
+                output["tables"]["all_results"].to_csv(destination / "all_results.csv", index=False)
+                output["tables"]["qualitative_candidates"].to_csv(destination / "qualitative_candidates.csv", index=False)
+                (destination / "metadata.json").write_text(json.dumps(output["metadata"], indent=2,
+                    default=str) + "\n", encoding="utf-8")
         if spec.mapping_path:
             (root / "inputs/mapping").mkdir()
             shutil.copy2(spec.mapping_path, root / "inputs/mapping" / Path(spec.mapping_path).name)
@@ -682,6 +761,7 @@ def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path
             config[side]["alias"] = config[side]["alias"] or f"Dataset {side.upper()}"
         (root / "comparison_config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
         manifest = {"run_id": identifier, "created_at": now.isoformat(), "status": "Ready",
+            "source_projects": {"A": identities[0], "B": identities[1]},
             "input_hashes": {side: sha256(root / f"inputs/dataset_{side}" / Path(item.path).name)
                 for side, item in (("a", spec.a), ("b", spec.b))},
             "input_lineages": {"A": sha256(Path(spec.a.path)), "B": sha256(Path(spec.b.path))},
@@ -716,7 +796,7 @@ def compare(project, spec: ComparisonSpec, *, run_id: str | None = None) -> Path
                         spec.contrast_orientation_b == "reversed")
                     points.to_csv(root / "tables/effect_scatter_data.csv", index=False)
         manifest["output_hashes"] = {str(path.relative_to(root)).replace("\\", "/"): sha256(path)
-            for folder in ("tables", "graphs") for path in (root / folder).iterdir() if path.is_file()}
+            for folder in ("inputs", "tables", "graphs") for path in (root / folder).rglob("*") if path.is_file()}
         (root / "comparison_manifest.json").write_text(json.dumps(manifest, indent=2,
             default=str) + "\n", encoding="utf-8")
     except Exception:

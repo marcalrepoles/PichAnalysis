@@ -30,9 +30,12 @@ class ModulePanel(QWidget):
         from .experiment_comparison_page import ResultTable
         self.module = module
         self.project = None
+        self.source_projects = {"A": None, "B": None}
         self.comparison_run_id = None
         self.loaded = None
         self.run_a, self.run_b = QComboBox(), QComboBox()
+        self.source_labels = {side: QLabel("Open project") for side in ("A", "B")}
+        self.source_buttons = {side: QPushButton(f"Locate source project {side}...") for side in ("A", "B")}
         self.compare_button = QPushButton("Compare selected runs")
         self.history = QComboBox()
         self.load_button = QPushButton("Load functional comparison")
@@ -54,6 +57,9 @@ class ModulePanel(QWidget):
         self.context_a.setEnabled(False)
         self.context_b.setEnabled(False)
         controls = QHBoxLayout()
+        for side in ("A", "B"):
+            controls.addWidget(self.source_labels[side])
+            controls.addWidget(self.source_buttons[side])
         for label, combo in (("Run A", self.run_a), ("Run B", self.run_b)):
             controls.addWidget(QLabel(label))
             controls.addWidget(combo)
@@ -76,6 +82,8 @@ class ModulePanel(QWidget):
         layout.addWidget(self.graph)
         layout.addWidget(self.export_workbook)
         self.compare_button.clicked.connect(self._compare)
+        for side in ("A", "B"):
+            self.source_buttons[side].clicked.connect(lambda _checked=False, selected=side: self._choose_project(selected))
         self.load_button.clicked.connect(self._load_selected)
         self.unit.currentIndexChanged.connect(self._show_unit)
         self.export_workbook.clicked.connect(self._export_workbook)
@@ -92,10 +100,19 @@ class ModulePanel(QWidget):
         self.history.clear()
         self.run_a.addItem("Select run A", None)
         self.run_b.addItem("Select run B", None)
+        self.source_projects = {"A": project, "B": project}
         if project and comparison_run_id:
-            for run_id in functional.list_source_runs(project, self.module):
-                self.run_a.addItem(run_id, run_id)
-                self.run_b.addItem(run_id, run_id)
+            try:
+                from ..core.experiment_comparison import load_run as load_comparison, source_project
+                config = load_comparison(project, comparison_run_id)["config"]
+                for side in ("A", "B"):
+                    source_path = config[side.lower()].get("source_project")
+                    if source_path:
+                        self.source_projects[side] = source_project(project, source_path)
+            except Exception as error:
+                self.warning.setText(f"Source project unavailable: {error}")
+                self.source_projects = {"A": None, "B": None}
+            self._refresh_runs()
             for run_id in functional.list_functional_runs(project, comparison_run_id, self.module):
                 self.history.addItem(run_id, run_id)
             selected_path = Path(project.root) / "analyses/experiment_comparison/runs" / comparison_run_id / \
@@ -116,8 +133,31 @@ class ModulePanel(QWidget):
             for view in self.views.values():
                 view.set_frame(pd.DataFrame())
         self.compare_button.setEnabled(bool(project and comparison_run_id))
-        self.context_a.setEnabled(bool(self.loaded and self.module in {"kegg", "reactome", "string"}))
-        self.context_b.setEnabled(bool(self.loaded and self.module in {"kegg", "reactome", "string"}))
+        if not self.loaded:
+            self.context_a.setEnabled(False)
+            self.context_b.setEnabled(False)
+
+    def _refresh_runs(self):
+        for side, combo in (("A", self.run_a), ("B", self.run_b)):
+            combo.clear(); combo.addItem(f"Select run {side}", None)
+            source = self.source_projects[side]
+            self.source_labels[side].setText(f"{side}: {source.root}" if source else f"{side}: unavailable")
+            if source:
+                try:
+                    for run_id in functional.list_source_runs(source, self.module):
+                        combo.addItem(run_id, run_id)
+                except Exception as error:
+                    self.warning.setText(f"Could not list {side} runs: {error}")
+
+    def _choose_project(self, side):
+        path = QFileDialog.getExistingDirectory(self, f"Select functional source project {side}")
+        if path:
+            from ..core.project import open_project
+            try:
+                self.source_projects[side] = open_project(Path(path))
+                self._refresh_runs()
+            except Exception as error:
+                QMessageBox.warning(self, "Source project unavailable", str(error))
 
     def _remember(self, run_id: str):
         root = Path(self.project.root) / "analyses/experiment_comparison/runs" / \
@@ -139,7 +179,8 @@ class ModulePanel(QWidget):
         try:
             root = functional.compare(self.project, functional.FunctionalSpec(
                 self.comparison_run_id, self.module,
-                self.run_a.currentData(), self.run_b.currentData()))
+                self.run_a.currentData(), self.run_b.currentData(),
+                str(self.source_projects["A"].root), str(self.source_projects["B"].root)))
             self.history.insertItem(0, root.name, root.name)
             self._remember(root.name)
             self._display(functional.load_functional(self.project, self.comparison_run_id,
@@ -166,6 +207,16 @@ class ModulePanel(QWidget):
         config = result["config"]
         self.warning.setText(f"A: {config['run_a']} | snapshot: {config.get('snapshot_A') or 'not recorded'}\n"
             f"B: {config['run_b']} | snapshot: {config.get('snapshot_B') or 'not recorded'}\n"
+            f"Source A: {config.get('source_projects', {}).get('A', {}).get('source_root', 'open project')}\n"
+            f"Source B: {config.get('source_projects', {}).get('B', {}).get('source_root', 'open project')}\n"
+            f"Experiment A: {config.get('source_projects', {}).get('A', {}).get('experiment', {}).get('name', 'unknown')} | "
+            f"dataset: {config.get('source_projects', {}).get('A', {}).get('dataset') or 'unknown'} | "
+            f"organism: {config.get('source_projects', {}).get('A', {}).get('organism_name') or 'unknown'}\n"
+            f"Experiment B: {config.get('source_projects', {}).get('B', {}).get('experiment', {}).get('name', 'unknown')} | "
+            f"dataset: {config.get('source_projects', {}).get('B', {}).get('dataset') or 'unknown'} | "
+            f"organism: {config.get('source_projects', {}).get('B', {}).get('organism_name') or 'unknown'}\n"
+            f"Conditions A: {config.get('source_metadata_A', {}).get('conditions', 'not recorded')} | "
+            f"conditions B: {config.get('source_metadata_B', {}).get('conditions', 'not recorded')}\n"
             f"Parameters A: {config['parameters']['A']}\nParameters B: {config['parameters']['B']}\n"
             + "\n".join(config.get("warnings", [])))
         self.run_a.setCurrentIndex(self.run_a.findData(config["run_a"]))
@@ -174,8 +225,10 @@ class ModulePanel(QWidget):
         for unit in result["manifest"]["units"]:
             self.unit.addItem(unit, unit)
         self._show_unit()
-        self.context_a.setEnabled(self.module in {"kegg", "reactome", "string"})
-        self.context_b.setEnabled(self.module in {"kegg", "reactome", "string"})
+        for side, button in (("A", self.context_a), ("B", self.context_b)):
+            source_root = config.get("source_projects", {}).get(side, {}).get("source_root")
+            button.setEnabled(self.module in {"kegg", "reactome", "string"} and
+                (not source_root or Path(source_root).resolve() == Path(self.project.root).resolve()))
 
     def _show_unit(self):
         if not self.loaded or not self.unit.currentData():
