@@ -82,6 +82,7 @@ class MainWindow(QMainWindow):
         self.report_page = ConsolidatedReportPage()
         self.analyses_page.proteomics_qc_page.runtime = self.runtime
         self.analyses_page.differential_analysis_page.runtime = self.runtime
+        self.analyses_page.gsea_page.runtime = self.runtime
         self.scripts_page = ScriptsPage(r_scripts_dir(required=False), self.runtime)
         self.navigation = QListWidget()
         self.navigation.addItems(["Project", "Data", "Analyses", "Database Manager", "Reports", "Scripts / Logs"])

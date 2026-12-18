@@ -18,6 +18,7 @@ from .go_page import GOPage
 from .kegg_page import KEGGPage
 from .reactome_page import ReactomePage
 from .mitocarta_page import MitoCartaPage
+from .gsea_page import GSEAPage
 from .interpro_pfam_page import InterProPfamPage
 from .string_page import StringPage
 from .complexes_page import ComplexPage
@@ -122,6 +123,7 @@ class AnalysesPage(QWidget):
         self.mtdna_page = MtdnaPage(database_manager or self.kegg_page.manager)
         self.proteomics_qc_page = ProteomicsQCPage()
         self.differential_analysis_page = DifferentialAnalysisPage()
+        self.gsea_page = GSEAPage(database_manager or self.kegg_page.manager)
         self.cross_module_explorer = CrossModuleExplorer()
         self.biological_context_page = BiologicalContextPage()
         self.experiment_comparison_page = ExperimentComparisonPage()
@@ -129,6 +131,7 @@ class AnalysesPage(QWidget):
         self.differential_analysis_page.biological_context_requested.connect(self.open_biological_context)
         self.experiment_comparison_page.biological_context_requested.connect(self.open_biological_context)
         self.experiment_comparison_page.derived_target_requested.connect(self.open_derived_target)
+        self.gsea_page.derived_target_requested.connect(self.open_derived_target)
         self.cross_module_explorer.open_target_requested.connect(self.open_analysis_target)
         self.differential_analysis_page.explore_requested.connect(self.explore_context)
         self.proteomics_qc_page.explore_requested.connect(self.explore_context)
@@ -155,6 +158,7 @@ class AnalysesPage(QWidget):
         module_tabs.addTab(self.mtdna_page, "mtDNA Evidence")
         module_tabs.addTab(self.proteomics_qc_page, "Proteomics QC")
         module_tabs.addTab(self.differential_analysis_page, "Differential Analysis")
+        module_tabs.addTab(self.gsea_page, "Preranked GSEA")
         module_tabs.addTab(self.cross_module_explorer, "Cross-module Explorer")
         module_tabs.addTab(self.biological_context_page, "Biological Context")
         module_tabs.addTab(self.experiment_comparison_page, "Experiment Comparison")
@@ -271,7 +275,15 @@ class AnalysesPage(QWidget):
                 "The destination does not expose every selected source row. No analysis was started.")
             return
         page.derived_target_provenance = handoff.copy()
-        record(self.project, handoff)
+        if handoff.get("source") == "GSEA":
+            import json
+            import uuid
+            folder = self.project.root / "analyses/GSEA/handoffs"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{uuid.uuid4().hex}.json").write_text(
+                json.dumps(handoff, indent=2), encoding="utf-8")
+        else:
+            record(self.project, handoff)
         self.module_tabs.setCurrentWidget(page)
         QMessageBox.information(self, "Review target",
             "The derived target is preloaded. Review its background, parameters and snapshot, then run the analysis manually.")
@@ -339,6 +351,7 @@ class AnalysesPage(QWidget):
         self.mtdna_page.set_project(project)
         self.proteomics_qc_page.set_project(project)
         self.differential_analysis_page.set_project(project)
+        self.gsea_page.set_project(project)
         self.cross_module_explorer.set_project(project)
         self.biological_context_page.set_project(project)
         self.experiment_comparison_page.set_project(project)

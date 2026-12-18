@@ -35,6 +35,7 @@ R_OPTIONAL_BY = {
     "impute": "KNN imputation",
     "statmod": "robust limma moderation",
     "DEqMS": "opt-in peptide/PSM count adjusted Differential Statistics",
+    "fgsea": "opt-in preranked GSEA",
 }
 CRITICAL_SCRIPTS = tuple(f"{number:02d}_{name}.R" for number, name in enumerate((
     "runtime_test", "mapping_annotation", "presence_absence", "go_analysis",
@@ -42,7 +43,7 @@ CRITICAL_SCRIPTS = tuple(f"{number:02d}_{name}.R" for number, name in enumerate(
     "interpro_pfam_analysis", "string_analysis", "complex_analysis",
     "mtdna_analysis", "proteomics_qc", "differential_preparation",
     "differential_analysis",
-)))
+))) + ("14_gsea.R", "15_gsea_plot.R", "15_gsea_summary.R", "16_gsea_comparison_plot.R")
 
 
 @dataclass(frozen=True)
