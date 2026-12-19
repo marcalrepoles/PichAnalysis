@@ -81,7 +81,7 @@ class MainWindow(QMainWindow):
         self.database_manager_page = DatabaseManagerPage()
         self.analyses_page = AnalysesPage(self.database_manager_page.manager)
         self.report_page = ConsolidatedReportPage()
-        self.protein_explorer_page = ProteinExplorerPage()
+        self.protein_explorer_page = ProteinExplorerPage(self.database_manager_page.manager)
         self.analyses_page.proteomics_qc_page.runtime = self.runtime
         self.analyses_page.differential_analysis_page.runtime = self.runtime
         self.analyses_page.gsea_page.runtime = self.runtime
@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(container)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.protein_explorer_page.database_manager_requested.connect(lambda:self.navigation.setCurrentRow(3))
         self.navigation.setCurrentRow(0)
         self.project_page.new_button.clicked.connect(self._new_project)
         self.project_page.open_button.clicked.connect(self._open_project)

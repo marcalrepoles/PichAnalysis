@@ -3,13 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread, Signal, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.project import Project
 from ..core.protein_explorer import (BiologicalIdentity, ProteinExplorerService,
     load_navigation_state, save_navigation_state)
+from ..core.protein_annotations import ProteinAnnotationService, AnnotationResult
 
 
 def _fill(table: QTableWidget, frame: pd.DataFrame) -> None:
@@ -23,8 +25,83 @@ def _fill(table: QTableWidget, frame: pd.DataFrame) -> None:
     table.setSortingEnabled(True)
 
 
+class AnnotationWorker(QThread):
+    completed = Signal(object, str)
+    def __init__(self, service, section, identity, token):
+        super().__init__(); self.service, self.section, self.identity, self.token = service, section, identity, token
+    def run(self): self.completed.emit(self.service.query(self.section, self.identity), self.token)
+
+
+class AnnotationSection(QWidget):
+    def __init__(self, service, section, identity, opener, database_manager_opener=None, parent=None):
+        super().__init__(parent); self.service, self.section, self.identity, self.opener = service, section, identity, opener
+        self.result = None; self.worker = None; self.token = identity.key + ":" + section
+        layout=QVBoxLayout(self); bar=QHBoxLayout(); self.load=QPushButton("Load annotations"); self.export=QPushButton("Export section"); self.export.setEnabled(False)
+        self.open_record=QPushButton("Open selected link" if section=="External Resources" else "Open selected entity in a new tab"); self.open_record.setVisible(section in {"Interactions","External Resources"})
+        self.open_databases=QPushButton("Open Database Manager");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter displayed records")
+        self.previous_page=QPushButton("Previous page");self.next_page=QPushButton("Next page");self.page_label=QLabel("")
+        bar.addWidget(self.load);bar.addWidget(self.export);bar.addWidget(self.open_record);bar.addStretch();layout.addLayout(bar)
+        paging=QHBoxLayout();paging.addWidget(self.previous_page);paging.addWidget(self.next_page);paging.addWidget(self.page_label);paging.addStretch()
+        layout.addWidget(self.filter);layout.addLayout(paging);layout.addWidget(self.open_databases)
+        self.state=QLabel("Not loaded. Databases are queried only on request.");self.state.setWordWrap(True);layout.addWidget(self.state)
+        self.tables=QTabWidget();layout.addWidget(self.tables)
+        self._frames={};self._pages={};self.page_size=250
+        self.load.clicked.connect(self.start);self.export.clicked.connect(self.export_result);self.open_record.clicked.connect(self.open_selected)
+        if database_manager_opener:self.open_databases.clicked.connect(database_manager_opener)
+        else:self.open_databases.setEnabled(False)
+        self.filter.textChanged.connect(self.apply_filter)
+        self.previous_page.clicked.connect(lambda:self.change_page(-1));self.next_page.clicked.connect(lambda:self.change_page(1));self.tables.currentChanged.connect(lambda *_:self.render_page())
+    def start(self):
+        if self.worker and self.worker.isRunning(): return
+        self.load.setEnabled(False);self.state.setText("Querying installed databases…")
+        self.worker=AnnotationWorker(self.service,self.section,self.identity,self.token);self.worker.completed.connect(self.show_result);self.worker.finished.connect(self.worker.deleteLater);self.worker.start()
+    def show_result(self,result,token):
+        if token!=self.token:return
+        self.result=result;self.tables.clear();self._frames={};self._pages={};self.state.setText(result.state+(("\n"+" ".join(result.limitations)) if result.limitations else ""))
+        for name,frame in result.tables.items():
+            if not frame.empty:
+                table=QTableWidget();self._frames[table]=frame.reset_index(drop=True);self._pages[table]=0;self.tables.addTab(table,name);self._render(table)
+        self.load.setEnabled(True);self.export.setEnabled(True)
+        self.apply_filter(self.filter.text())
+    def _render(self,table):
+        frame=self._frames.get(table,pd.DataFrame());page=self._pages.get(table,0);start=page*self.page_size;_fill(table,frame.iloc[start:start+self.page_size])
+    def render_page(self):
+        table=self.tables.currentWidget()
+        if table not in self._frames:self.page_label.setText("");return
+        frame=self._frames[table];page=self._pages[table];total=max(1,(len(frame)+self.page_size-1)//self.page_size)
+        self.page_label.setText(f"Page {page+1} of {total} · {len(frame)} records");self.previous_page.setEnabled(page>0);self.next_page.setEnabled(page+1<total)
+    def change_page(self,delta):
+        table=self.tables.currentWidget()
+        if table not in self._frames:return
+        total=max(1,(len(self._frames[table])+self.page_size-1)//self.page_size);self._pages[table]=max(0,min(total-1,self._pages[table]+delta));self._render(table);self.render_page();self.apply_filter(self.filter.text())
+    def apply_filter(self,text):
+        needle=text.casefold().strip()
+        for index in range(self.tables.count()):
+            table=self.tables.widget(index)
+            for row in range(table.rowCount()):
+                table.setRowHidden(row,bool(needle) and not any(needle in (table.item(row,column).text().casefold() if table.item(row,column) else "") for column in range(table.columnCount())))
+    def export_result(self):
+        folder=QFileDialog.getExistingDirectory(self,"Export biological annotations")
+        if folder and self.result:self.service.export(self.result,self.identity,Path(folder))
+    def open_selected(self):
+        table=self.tables.currentWidget()
+        if not isinstance(table,QTableWidget) or table.currentRow()<0:return
+        columns={table.horizontalHeaderItem(i).text():i for i in range(table.columnCount())}
+        if self.section=="External Resources" and "url" in columns:
+            item=table.item(table.currentRow(),columns["url"])
+            if item:QDesktopServices.openUrl(QUrl(item.text()))
+            return
+        for key,kind in (("uniprot_accession","protein"),("gene_symbol","gene"),("ncbi_gene_id","gene")):
+            if key in columns:
+                value=table.item(table.currentRow(),columns[key]).text().strip()
+                if value:
+                    identity=BiologicalIdentity("|".join((self.identity.tax_id,kind,value.casefold(),"interaction")),kind,
+                        "Identity obtained from an installed interaction database",self.identity.tax_id,self.identity.organism,"","External entity",{key:(value,)},self.section)
+                    self.opener(identity);return
+
+
 class EntityCard(QWidget):
-    def __init__(self, service: ProteinExplorerService, identity: BiologicalIdentity, parent=None):
+    def __init__(self, service: ProteinExplorerService, identity: BiologicalIdentity, annotation_service=None, opener=None, database_manager_opener=None, parent=None):
         super().__init__(parent)
         self.service, self.identity = service, identity
         layout = QVBoxLayout(self)
@@ -36,9 +113,7 @@ class EntityCard(QWidget):
         sections.addTab(self._experimental(), "Experimental Data")
         for name in ("Localization", "Biological Functions", "Pathways", "Domains", "Complexes",
                      "Interactions", "mtDNA Evidence", "External Resources"):
-            label = QLabel("Not available in this version. No information has been inferred.")
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            sections.addTab(label, name)
+            sections.addTab(AnnotationSection(annotation_service,name,identity,opener,database_manager_opener) if annotation_service else QLabel("Database manager unavailable."),name)
         layout.addWidget(sections)
 
     def _overview(self) -> QWidget:
@@ -108,11 +183,14 @@ class EntityCard(QWidget):
 
 class ProteinExplorerPage(QWidget):
     """Project-scoped identity search and reusable entity-card entry point."""
+    database_manager_requested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, database_manager=None, parent=None):
         super().__init__(parent)
         self.project = None
         self.service = None
+        self.database_manager = database_manager
+        self.annotation_service = None
         self._identities: dict[str, BiologicalIdentity] = {}
         self._history: list[BiologicalIdentity] = []
         self._history_index = -1
@@ -143,6 +221,7 @@ class ProteinExplorerPage(QWidget):
     def set_project(self, project: Project) -> None:
         self._restoring = True
         self.project, self.service = project, ProteinExplorerService(project)
+        self.annotation_service = ProteinAnnotationService(project,self.database_manager) if self.database_manager else None
         self.results.setRowCount(0); self.cards.clear(); self._identities.clear()
         self.organism_filter.clear(); self.organism_filter.addItem("All project organisms", "")
         seen = sorted({(item.organism, item.tax_id) for item in self.service.identities()})
@@ -161,6 +240,11 @@ class ProteinExplorerPage(QWidget):
         if not self.service: return
         hits = self.service.search(self.query.text(), entity_type=self.entity_filter.currentData(),
                                    tax_id=self.organism_filter.currentData())
+        if self.annotation_service:
+            existing={hit.identity.key for hit in hits}
+            hits.extend(hit for hit in self.annotation_service.search_external(self.query.text(),self.organism_filter.currentData())
+                        if hit.identity.key not in existing and (not self.entity_filter.currentData() or hit.identity.entity_type==self.entity_filter.currentData()))
+            hits.sort(key=lambda hit:(hit.match_type!="Exact",hit.identity.display_name.casefold(),hit.identity.key))
         self.results.setSortingEnabled(False); self.results.setRowCount(len(hits))
         for row, hit in enumerate(hits):
             values = (hit.match_type, hit.identity.display_name,
@@ -183,7 +267,8 @@ class ProteinExplorerPage(QWidget):
             self.cards.setCurrentIndex(list(self._identities).index(identity.key))
         else:
             self._identities[identity.key] = identity
-            self.cards.addTab(EntityCard(self.service, identity), identity.display_name)
+            self.cards.addTab(EntityCard(self.service, identity, self.annotation_service, self.open_identity,
+                                         self.database_manager_requested.emit), identity.display_name)
             self.cards.setCurrentIndex(self.cards.count() - 1)
         if record_history:
             self._history = self._history[:self._history_index + 1]
