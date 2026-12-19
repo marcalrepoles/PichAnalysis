@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.project import Project
@@ -27,8 +27,8 @@ def _fill(table: QTableWidget, frame: pd.DataFrame) -> None:
 
 class AnnotationWorker(QThread):
     completed = Signal(object, str)
-    def __init__(self, service, section, identity, token):
-        super().__init__(); self.service, self.section, self.identity, self.token = service, section, identity, token
+    def __init__(self, service, section, identity, token, parent=None):
+        super().__init__(parent); self.service, self.section, self.identity, self.token = service, section, identity, token
     def run(self): self.completed.emit(self.service.query(self.section, self.identity), self.token)
 
 
@@ -37,7 +37,7 @@ class AnnotationSection(QWidget):
         super().__init__(parent); self.service, self.section, self.identity, self.opener = service, section, identity, opener
         self.result = None; self.worker = None; self.token = identity.key + ":" + section
         layout=QVBoxLayout(self); bar=QHBoxLayout(); self.load=QPushButton("Load annotations"); self.export=QPushButton("Export section"); self.export.setEnabled(False)
-        self.open_record=QPushButton("Open selected link" if section=="External Resources" else "Open selected entity in a new tab"); self.open_record.setVisible(section in {"Interactions","External Resources"})
+        self.open_record=QPushButton("Open selected link" if section=="External Resources" else "Open selected entity in a new tab"); self.open_record.setVisible(section in {"Interactions","Complexes","External Resources"})
         self.open_databases=QPushButton("Open Database Manager");self.filter=QLineEdit();self.filter.setPlaceholderText("Filter displayed records")
         self.previous_page=QPushButton("Previous page");self.next_page=QPushButton("Next page");self.page_label=QLabel("")
         bar.addWidget(self.load);bar.addWidget(self.export);bar.addWidget(self.open_record);bar.addStretch();layout.addLayout(bar)
@@ -54,7 +54,9 @@ class AnnotationSection(QWidget):
     def start(self):
         if self.worker and self.worker.isRunning(): return
         self.load.setEnabled(False);self.state.setText("Querying installed databases…")
-        self.worker=AnnotationWorker(self.service,self.section,self.identity,self.token);self.worker.completed.connect(self.show_result);self.worker.finished.connect(self.worker.deleteLater);self.worker.start()
+        self.worker=AnnotationWorker(self.service,self.section,self.identity,self.token,QApplication.instance());self.worker.completed.connect(self.show_result);self.worker.finished.connect(self._worker_finished);self.worker.finished.connect(self.worker.deleteLater);self.worker.start()
+    def _worker_finished(self):
+        self.worker=None
     def show_result(self,result,token):
         if token!=self.token:return
         self.result=result;self.tables.clear();self._frames={};self._pages={};self.state.setText(result.state+(("\n"+" ".join(result.limitations)) if result.limitations else ""))
@@ -91,17 +93,23 @@ class AnnotationSection(QWidget):
             item=table.item(table.currentRow(),columns["url"])
             if item:QDesktopServices.openUrl(QUrl(item.text()))
             return
-        for key,kind in (("uniprot_accession","protein"),("gene_symbol","gene"),("ncbi_gene_id","gene")):
+        for key,kind in (("interactor_uniprot_accession","protein"),("uniprot_accession","protein"),("canonical_uniprot","protein"),
+                         ("interactor_gene_symbol","gene"),("gene_symbol","gene"),("ncbi_gene_id","gene"),
+                         ("string_protein_id","protein"),("interactor_biogrid_id","protein")):
             if key in columns:
                 value=table.item(table.currentRow(),columns[key]).text().strip()
                 if value:
-                    identity=BiologicalIdentity("|".join((self.identity.tax_id,kind,value.casefold(),"interaction")),kind,
-                        "Identity obtained from an installed interaction database",self.identity.tax_id,self.identity.organism,"","External entity",{key:(value,)},self.section)
+                    canonical=("uniprot_accession" if "uniprot" in key or key=="canonical_uniprot" else
+                               "gene_symbol" if "gene_symbol" in key else "string_protein_id" if key=="string_protein_id" else "biogrid_id" if "biogrid" in key else key)
+                    tax=self.identity.tax_id
+                    if "interactor_tax_id" in columns and table.item(table.currentRow(),columns["interactor_tax_id"]):tax=table.item(table.currentRow(),columns["interactor_tax_id"]).text() or tax
+                    identity=BiologicalIdentity("|".join((tax,kind,value.casefold(),"interaction")),kind,
+                        "Identity obtained from an installed interaction database",tax,self.identity.organism,"","External entity",{canonical:(value,)},self.section)
                     self.opener(identity);return
 
 
 class EntityCard(QWidget):
-    def __init__(self, service: ProteinExplorerService, identity: BiologicalIdentity, annotation_service=None, opener=None, database_manager_opener=None, parent=None):
+    def __init__(self, service: ProteinExplorerService, identity: BiologicalIdentity, annotation_service=None, opener=None, database_manager_opener=None, historical_opener=None, source_opener=None, parent=None):
         super().__init__(parent)
         self.service, self.identity = service, identity
         layout = QVBoxLayout(self)
@@ -111,10 +119,23 @@ class EntityCard(QWidget):
         sections = QTabWidget()
         sections.addTab(self._overview(), "Overview")
         sections.addTab(self._experimental(), "Experimental Data")
+        sections.addTab(self._historical(historical_opener,source_opener),"Historical Results")
         for name in ("Localization", "Biological Functions", "Pathways", "Domains", "Complexes",
                      "Interactions", "mtDNA Evidence", "External Resources"):
             sections.addTab(AnnotationSection(annotation_service,name,identity,opener,database_manager_opener) if annotation_service else QLabel("Database manager unavailable."),name)
         layout.addWidget(sections)
+
+    def _historical(self,opener,source_opener):
+        page=QWidget();layout=QVBoxLayout(page);state,frame=self.service.historical_results(self.identity);notice=QLabel(state);notice.setWordWrap(True);layout.addWidget(notice)
+        source=QPushButton("Return to source result");source.setEnabled(bool(self.identity.context.get("source_module") and self.identity.context.get("source_run_id")));layout.addWidget(source)
+        source.clicked.connect(lambda:source_opener(self.identity.context) if source_opener else None)
+        table=QTableWidget();_fill(table,frame);layout.addWidget(table);button=QPushButton("Open selected historical result");layout.addWidget(button)
+        def open_result():
+            if not opener or table.currentRow()<0:return
+            headers={table.horizontalHeaderItem(i).text():i for i in range(table.columnCount())}
+            value=lambda name:table.item(table.currentRow(),headers[name]).text() if name in headers and table.item(table.currentRow(),headers[name]) else ""
+            opener(value("module"),value("run_id"),value("target") or self.identity.display_name,value("record_type"),value("source_row"))
+        button.clicked.connect(open_result);return page
 
     def _overview(self) -> QWidget:
         page, form = QWidget(), QFormLayout()
@@ -130,7 +151,13 @@ class EntityCard(QWidget):
             ("Gene/protein/isoform relations", "Unavailable in current project metadata"),
             ("Description", self.identity.description or "Unavailable"),
             ("Information source", self.identity.mapping_source or "Unavailable"),
-            ("Identity resolution", self.identity.resolution_state or "Unavailable"))
+            ("Identity resolution", self.identity.resolution_state or "Unavailable"),
+            ("Source project", str(self.identity.context.get("project") or "Unavailable")),
+            ("Source module", str(self.identity.context.get("source_module") or "Unavailable")),
+            ("Source run", str(self.identity.context.get("source_run_id") or "Unavailable")),
+            ("Experiment / dataset", " / ".join(str(self.identity.context.get(key) or "Unavailable") for key in ("experiment","dataset"))),
+            ("Contrast", str(self.identity.context.get("contrast") or "Unavailable")),
+            ("Database snapshot", str(self.identity.context.get("snapshot") or "Unavailable")))
         for label, text in fields:
             item = QLabel(text); item.setWordWrap(True); form.addRow(label + ":", item)
         return page
@@ -184,6 +211,8 @@ class EntityCard(QWidget):
 class ProteinExplorerPage(QWidget):
     """Project-scoped identity search and reusable entity-card entry point."""
     database_manager_requested = Signal()
+    historical_result_requested = Signal(str,str,str,str,str)
+    source_result_requested = Signal(object)
 
     def __init__(self, database_manager=None, parent=None):
         super().__init__(parent)
@@ -268,7 +297,8 @@ class ProteinExplorerPage(QWidget):
         else:
             self._identities[identity.key] = identity
             self.cards.addTab(EntityCard(self.service, identity, self.annotation_service, self.open_identity,
-                                         self.database_manager_requested.emit), identity.display_name)
+                                         self.database_manager_requested.emit,self.historical_result_requested.emit,
+                                         self.source_result_requested.emit), identity.display_name)
             self.cards.setCurrentIndex(self.cards.count() - 1)
         if record_history:
             self._history = self._history[:self._history_index + 1]
@@ -293,3 +323,7 @@ class ProteinExplorerPage(QWidget):
             current = self.cards.currentIndex()
             selected = list(self._identities)[current] if 0 <= current < len(self._identities) else ""
             save_navigation_state(self.project, self._identities.values(), selected, self._history, self._history_index)
+
+    def is_running(self) -> bool:
+        application=QApplication.instance()
+        return bool(application and any(worker.isRunning() for worker in application.findChildren(AnnotationWorker)))

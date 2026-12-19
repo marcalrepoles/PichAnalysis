@@ -304,6 +304,10 @@ class ExperimentComparisonPage(QWidget):
     biological_context_requested = Signal(str, str, str, object)
     derived_target_requested = Signal(object)
 
+    def protein_explorer_record(self):
+        widget=self.tabs.currentWidget() if hasattr(self,"tabs") else None
+        return widget.selected_record() if isinstance(widget,ResultTable) else None
+
     def __init__(self):
         super().__init__()
         self.project = None

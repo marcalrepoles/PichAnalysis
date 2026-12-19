@@ -12,7 +12,7 @@ from pichanalysis.ui.cross_module_explorer import CrossModuleExplorer
 
 MODULES = ("mapping", "presence_absence", "go", "kegg", "reactome",
     "mitocarta", "domains", "string", "complexes", "mtdna_evidence",
-    "proteomics_qc", "differential")
+    "proteomics_qc", "differential", "gsea", "experiment_comparison")
 
 
 def test_default_registry_has_all_explicit_adapters():

@@ -102,6 +102,9 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(container)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.protein_explorer_page.database_manager_requested.connect(lambda:self.navigation.setCurrentRow(3))
+        self.analyses_page.protein_explorer_requested.connect(self._open_protein_explorer)
+        self.protein_explorer_page.historical_result_requested.connect(self._open_historical_result)
+        self.protein_explorer_page.source_result_requested.connect(self._open_source_result)
         self.navigation.setCurrentRow(0)
         self.project_page.new_button.clicked.connect(self._new_project)
         self.project_page.open_button.clicked.connect(self._open_project)
@@ -160,6 +163,32 @@ class MainWindow(QMainWindow):
             if enabled else self.navigation.item(4).flags() & ~self.navigation.item(4).flags().ItemIsEnabled
         )
 
+    def _open_protein_explorer(self, identity) -> None:
+        self.navigation.setCurrentRow(4)
+        self.protein_explorer_page.open_identity(identity)
+
+    def _open_historical_result(self,module_id,run_id,target,record_type,source_row):
+        self.navigation.setCurrentRow(2)
+        self.analyses_page.open_analysis_target(module_id,run_id,target,record_type,source_row)
+
+    def _open_source_result(self,context):
+        module=str(context.get("source_module", ""));run_id=str(context.get("source_run_id", ""));record=context.get("source_record", {})
+        self.navigation.setCurrentRow(2)
+        if module=="functional_comparison":
+            from ..core import experiment_comparison, functional_comparison
+            config=context.get("parameters",{}).get("comparison_config",{});comparison_id=str(config.get("comparison_run_id", ""));functional_module=str(context.get("parameters",{}).get("functional_module",record.get("functional_module", "")))
+            try:
+                self.analyses_page.experiment_comparison_page._display(experiment_comparison.load_run(self.project,comparison_id))
+                panel=self.analyses_page.experiment_comparison_page.functional.panels[functional_module]
+                panel._display(functional_comparison.load_functional(self.project,comparison_id,functional_module,run_id))
+                self.analyses_page.module_tabs.setCurrentWidget(self.analyses_page.experiment_comparison_page)
+                self.analyses_page.experiment_comparison_page.tabs.setCurrentWidget(self.analyses_page.experiment_comparison_page.functional)
+                self.analyses_page.experiment_comparison_page.functional.tabs.setCurrentWidget(panel)
+            except Exception as error:QMessageBox.warning(self,"Historical functional comparison unavailable",str(error))
+            return
+        target=next((str(record.get(name,"")) for name in ("uniprot_accession","ncbi_gene_id","gene_symbol","original_identifier","original_id","feature_id") if record.get(name)),"")
+        self.analyses_page.open_analysis_target(module,run_id,target,str(context.get("source_result_type", "")),str(record.get("source_row", "")))
+
     def closeEvent(self, event: QCloseEvent) -> None:
         if ((self.mapping_worker and self.mapping_worker.isRunning()) or
                 (self.presence_worker and self.presence_worker.isRunning()) or
@@ -175,7 +204,8 @@ class MainWindow(QMainWindow):
                 bool(self._mtdna_threads) or
                 self.analyses_page.interpro_pfam_page.is_running() or
                 self.analyses_page.proteomics_qc_page.is_running() or
-                self.analyses_page.differential_analysis_page.is_running() or self.database_manager_page.is_running() or self.report_page.is_running()):
+                self.analyses_page.differential_analysis_page.is_running() or self.protein_explorer_page.is_running() or
+                self.database_manager_page.is_running() or self.report_page.is_running()):
             QMessageBox.information(
                 self, "Operation in progress",
                 "Wait for the current analysis or database download before closing PichAnalysis.",

@@ -42,10 +42,11 @@ class BiologicalIdentity:
     identifiers: dict[str, tuple[str, ...]] = field(default_factory=dict)
     mapping_source: str = "PichAnalysis mapping catalog"
     description: str = ""
+    context: dict[str, Any] = field(default_factory=dict)
 
     @property
     def display_name(self) -> str:
-        for column in ("protein_name", "gene_name", "gene_symbol", "uniprot_accession", "original_id"):
+        for column in ("protein_name", "gene_name", "gene_symbol", "uniprot_accession", "string_protein_id", "biogrid_id", "original_id"):
             if self.identifiers.get(column):
                 return self.identifiers[column][0]
         return "Unresolved entity"
@@ -214,13 +215,32 @@ class ProteinExplorerService:
                 "differential": list_differential_runs(self.project),
                 "comparison": list_comparison_runs(self.project)}
 
+    def historical_results(self, identity: BiologicalIdentity) -> tuple[str, pd.DataFrame]:
+        from .cross_module_integration import CrossModuleIndex, default_registry
+        path=self.project.root/"analyses/integration/cross_module_index.sqlite"
+        index=CrossModuleIndex(path,default_registry())
+        if not path.is_file() or not index.healthy():
+            return "Historical integration index is unavailable; no analysis was recalculated.",pd.DataFrame()
+        queries=[]
+        for key in ("uniprot_accession","ncbi_gene_id","ensembl_gene_id","ensembl_protein_id","refseq_protein_id","gene_symbol","original_id","feature_id"):
+            queries.extend(identity.identifiers.get(key,()))
+        if identity.source_row:queries.append(identity.source_row)
+        records={}
+        for query in queries:
+            for row in index.search(query):records[(row["module"],row["run_id"],row["id"])]=row
+        if not records:return "No matching historical result was found.",pd.DataFrame()
+        frame=pd.DataFrame(records.values())
+        frame["participation_context"]=frame.get("record_type","")
+        frame["historical_result_notice"]="Set-level p-values and FDR are not entity-level statistics."
+        return "Historical results are loaded from frozen run indexes.",frame
+
     @staticmethod
     def _matching_rows(frame: pd.DataFrame, identity: BiologicalIdentity) -> pd.DataFrame:
         if frame.empty:
             return frame.copy()
         masks = []
         if "source_row" in frame.columns and identity.source_row:
-            masks.append(frame["source_row"].astype(str) == identity.source_row)
+            return frame.loc[frame["source_row"].astype(str) == identity.source_row].copy()
         for column, values in identity.identifiers.items():
             if column in frame.columns and values:
                 folded = {item.casefold() for item in values}
@@ -338,6 +358,63 @@ class ProteinExplorerService:
             "files": files, "note": "Frozen results were exported without recalculation."}
         (destination / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
         return destination
+
+
+def identity_from_record(project: Project, module_id: str, run_id: str,
+                         record: dict[str, Any], metadata: dict[str, Any] | None = None) -> BiologicalIdentity:
+    """Build a conservative identity from one persisted result row without guessing mappings."""
+    metadata = metadata or {}
+    aliases = {
+        "uniprot_accession": ("uniprot_accession", "canonical_uniprot", "UniProt"),
+        "gene_symbol": ("gene_symbol", "Gene_symbol"), "ncbi_gene_id": ("ncbi_gene_id", "NCBI_Gene_ID"),
+        "ensembl_gene_id": ("ensembl_gene_id",), "ensembl_protein_id": ("ensembl_protein_id",),
+        "refseq_protein_id": ("refseq_protein_id", "refseq_id"),
+        "original_id": ("original_id", "original_identifier", "input_id"),
+        "feature_id": ("feature_id", "Feature ID"),
+    }
+    identifiers = {}
+    for canonical, names in aliases.items():
+        values = tuple(dict.fromkeys(item for name in names for item in _values(record.get(name))))
+        if values: identifiers[canonical] = values
+    group_value=str(record.get("protein_group","")).strip().casefold()
+    group = group_value not in {"", "false", "0", "no", "none", "nan"} or len(identifiers.get("uniprot_accession", ())) > 1
+    ambiguous = str(record.get("mapping_status", "")).casefold() == "ambiguous"
+    proteins = identifiers.get("uniprot_accession", ())
+    if ambiguous: entity_type = "ambiguous"
+    elif group: entity_type = "protein_group"
+    elif proteins: entity_type = "isoform" if "-" in proteins[0] else "protein"
+    elif identifiers.get("ncbi_gene_id") or identifiers.get("ensembl_gene_id") or identifiers.get("gene_symbol"): entity_type = "gene"
+    else: entity_type = "experimental_feature"
+    tax_id = str(record.get("tax_id") or record.get("taxonomy_id") or metadata.get("tax_id") or
+                 project.config.get("organism_tax_id") or "")
+    organism = str(record.get("organism") or metadata.get("organism") or project.config.get("organism_name") or "")
+    source_row = str(record.get("source_row") or "")
+    canonical = next(iter(proteins or identifiers.get("ncbi_gene_id", ()) or identifiers.get("ensembl_gene_id", ())
+                          or identifiers.get("original_id", ()) or identifiers.get("feature_id", ()) or (source_row or "unresolved",)))
+    comparison_config=metadata.get("comparison_config",{}) if isinstance(metadata.get("comparison_config",{}),dict) else {}
+    configured_projects=[str(comparison_config.get(side,{}).get("source_project") or "") for side in ("a","b")]
+    present_projects=[value for side,value in zip(("A","B"),configured_projects)
+                      if value and str(record.get(side+"_present","true")).casefold() not in {"false","0","no"}]
+    source_projects=present_projects or [str(value) for value in metadata.get("source_projects",[]) if value]
+    origin_project = str(metadata.get("source_project") or (" | ".join(source_projects) if source_projects else project.root))
+    context = {"project": origin_project, "project_name": project.name,
+        "experiment": metadata.get("experiment_name") or project.config.get("experiment", {}).get("name"),
+        "dataset": metadata.get("dataset_name") or project.config.get("input", {}).get("dataset_name"),
+        "source_module": module_id, "source_run_id": run_id,
+        "source_result_type": record.get("record_type") or record.get("membership_role") or "result row",
+        "contrast": metadata.get("contrast") or record.get("contrast") or "",
+        "condition_A": metadata.get("condition_A") or record.get("condition_A") or "",
+        "condition_B": metadata.get("condition_B") or record.get("condition_B") or "",
+        "statistical_method": metadata.get("statistical_method") or record.get("statistical_method") or "",
+        "snapshot": metadata.get("snapshot_id") or metadata.get("database_snapshot_id") or "",
+        "source_projects": source_projects,
+        "source_record": {str(key):str(value) for key,value in record.items()},
+        "parameters": metadata}
+    key = "|".join((origin_project.casefold(), tax_id, entity_type, canonical.casefold(),
+                    source_row if entity_type in {"protein_group", "ambiguous", "experimental_feature"} else ""))
+    return BiologicalIdentity(key, entity_type, "Ambiguous identity; explicit review required" if ambiguous else "Persisted result identity",
+        tax_id, organism, source_row, str(context["dataset"] or project.name), identifiers,
+        f"{module_id} run {run_id}", "", context)
 
 
 def load_navigation_state(project: Project) -> dict[str, Any]:

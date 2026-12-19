@@ -28,7 +28,7 @@ from .differential_analysis_page import DifferentialAnalysisPage
 from .cross_module_explorer import CrossModuleExplorer
 from .biological_context_page import BiologicalContextPage
 from .experiment_comparison_page import ExperimentComparisonPage
-from .cross_module_actions import attach_explore_action, attach_biological_context_action
+from .cross_module_actions import attach_explore_action, attach_biological_context_action, attach_protein_explorer_action
 from .cross_module_navigation import open_persisted_target
 from ..core.cross_module_integration import default_registry
 from ..core.database_manager import DatabaseManager
@@ -40,6 +40,7 @@ class AnalysesPage(QWidget):
     export_table_requested = Signal()
     export_workbook_requested = Signal()
     open_results_requested = Signal()
+    protein_explorer_requested = Signal(object)
 
     def __init__(self, database_manager: DatabaseManager | None = None) -> None:
         super().__init__()
@@ -88,8 +89,10 @@ class AnalysesPage(QWidget):
         self.mapping_biological_context = QPushButton("Biological context...")
         self.mapping_biological_context.clicked.connect(self._mapping_biological_context)
         self.preview.itemSelectionChanged.connect(lambda: self.mapping_biological_context.setEnabled(bool(self.project and self.preview.selectedItems())))
+        self.mapping_protein_explorer = QPushButton("Open in Protein Explorer")
+        self.mapping_protein_explorer.clicked.connect(self._mapping_protein_explorer)
         actions = QHBoxLayout()
-        for button in (self.export_table, self.export_workbook, self.open_results, self.explore_mapping, self.mapping_biological_context):
+        for button in (self.export_table, self.export_workbook, self.open_results, self.explore_mapping, self.mapping_biological_context,self.mapping_protein_explorer):
             button.setEnabled(False)
             actions.addWidget(button)
         mapping_page = QWidget()
@@ -144,6 +147,12 @@ class AnalysesPage(QWidget):
             attach_explore_action(page, module_id, self.explore_context)
             if module_id in {"kegg", "reactome", "string"}:
                 attach_biological_context_action(page, module_id, self.open_biological_context)
+            attach_protein_explorer_action(page, module_id, self.open_protein_explorer)
+        for module_id,page in (("proteomics_qc",self.proteomics_qc_page),("differential",self.differential_analysis_page),
+                               ("gsea",self.gsea_page),("experiment_comparison",self.experiment_comparison_page)):
+            attach_protein_explorer_action(page,module_id,self.open_protein_explorer)
+        for panel in self.experiment_comparison_page.functional.panels.values():
+            attach_protein_explorer_action(panel,"functional_comparison",self.open_protein_explorer)
         module_tabs = QTabWidget()
         self.module_tabs = module_tabs
         module_tabs.addTab(mapping_page, "Identification and Annotation")
@@ -168,6 +177,17 @@ class AnalysesPage(QWidget):
     def explore_context(self, module_id: str, run_id: str, feature_id: str) -> None:
         self.module_tabs.setCurrentWidget(self.cross_module_explorer)
         self.cross_module_explorer.explore_feature(module_id, run_id, feature_id)
+
+    def open_protein_explorer(self,module_id,run_id,record,metadata):
+        if not self.project:return
+        from ..core.protein_explorer import identity_from_record
+        self.protein_explorer_requested.emit(identity_from_record(self.project,module_id,run_id,record,metadata))
+
+    def _mapping_protein_explorer(self):
+        if not self.project or self.preview.currentRow()<0 or not hasattr(self,"mapping_outputs"):return
+        record={self.preview.horizontalHeaderItem(column).text():self.preview.item(self.preview.currentRow(),column).text()
+                for column in range(self.preview.columnCount()) if self.preview.horizontalHeaderItem(column) and self.preview.item(self.preview.currentRow(),column)}
+        self.open_protein_explorer("mapping",str(self.mapping_outputs.metadata.get("run_id","")),record,self.mapping_outputs.metadata)
 
     def open_biological_context(self, module_id: str, run_id: str,
                                 identifier: str, source_row=None) -> None:
@@ -304,6 +324,36 @@ class AnalysesPage(QWidget):
             except (OSError, RuntimeError) as error:
                 self.cross_module_explorer.status.setText(str(error))
             return
+        if module_id == "gsea":
+            try:
+                self.gsea_page.show_run(run_id);self.module_tabs.setCurrentWidget(self.gsea_page);self.gsea_page.tabs.setCurrentIndex(1)
+                sets=self.gsea_page.current["tables"]["gene_sets"]
+                matches=sets[sets.gene_id.astype(str)==str(target_identity)][["collection","set_id"]].drop_duplicates()
+                if len(matches)==1:
+                    wanted=tuple(matches.iloc[0]);table=self.gsea_page.result_table
+                    headers={table.horizontalHeaderItem(i).text():i for i in range(table.columnCount())}
+                    for row in range(table.rowCount()):
+                        if tuple(table.item(row,headers[name]).text() for name in ("collection","set_id"))==wanted:
+                            table.selectRow(row);table.scrollToItem(table.item(row,0));break
+                elif len(matches)>1:self.gsea_page.members.setText(f"Gene {target_identity} occurs in multiple frozen gene sets; no set was selected arbitrarily.")
+                else:self.gsea_page.members.setText(f"Gene {target_identity} is unavailable in frozen run {run_id}.")
+            except Exception as error:QMessageBox.warning(self,"Historical GSEA unavailable",str(error))
+            return
+        if module_id == "experiment_comparison":
+            from ..core import experiment_comparison
+            try:
+                loaded=experiment_comparison.load_run(self.project,run_id);self.experiment_comparison_page._display(loaded)
+                self.module_tabs.setCurrentWidget(self.experiment_comparison_page)
+                candidates=[]
+                for key,view in self.experiment_comparison_page.views.items():
+                    if "comparison_entity" in view.frame and view.frame.comparison_entity.astype(str).eq(str(target_identity)).any():candidates.append((key,view))
+                if len(candidates)==1:
+                    view=candidates[0][1];self.experiment_comparison_page.tabs.setCurrentWidget(view);view.search.setText(str(target_identity))
+                else:self.experiment_comparison_page.status.setText(
+                    f"Entity {target_identity} occurs in {len(candidates)} frozen comparison tables; no table was selected arbitrarily." if candidates else
+                    f"Entity {target_identity} is unavailable in frozen comparison {run_id}.")
+            except Exception as error:QMessageBox.warning(self,"Historical comparison unavailable",str(error))
+            return
         pages = {"presence_absence": self.presence_page, "go": self.go_page,
             "kegg": self.kegg_page, "reactome": self.reactome_page,
             "mitocarta": self.mitocarta_page, "domains": self.interpro_pfam_page,
@@ -381,6 +431,7 @@ class AnalysesPage(QWidget):
         self.readiness.setText("Running..." if running else mapping_readiness(self.project).reason)
 
     def show_outputs(self, outputs: MappingOutputs) -> None:
+        self.mapping_outputs = outputs
         meta = outputs.metadata
         self.summary.setText(
             f"Input IDs: {meta.get('input_count', 0)} | Unique IDs: {meta.get('unique_id_count', 0)} | "
@@ -393,7 +444,7 @@ class AnalysesPage(QWidget):
         for row, values in enumerate(frame.itertuples(index=False, name=None)):
             for column, value in enumerate(values):
                 self.preview.setItem(row, column, QTableWidgetItem("" if value is None else str(value)))
-        for button in (self.export_table, self.export_workbook, self.open_results, self.explore_mapping, self.mapping_biological_context):
+        for button in (self.export_table, self.export_workbook, self.open_results, self.explore_mapping, self.mapping_biological_context,self.mapping_protein_explorer):
             button.setEnabled(True)
         self.mapping_biological_context.setEnabled(bool(self.preview.selectedItems()))
 

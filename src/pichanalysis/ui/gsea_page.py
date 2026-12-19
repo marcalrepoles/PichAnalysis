@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
+
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QLineEdit,
     QFormLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSpinBox,
@@ -83,6 +85,7 @@ class GSEAPage(QWidget):
         layout.addWidget(self.result_table)
         self.members = QLabel("Select a gene set to inspect its members and leading edge.")
         self.members.setWordWrap(True); layout.addWidget(self.members)
+        self.member_table=QTableWidget();layout.addWidget(self.member_table)
         self.export_choice = QComboBox()
         self.export_choice.addItems(["results", "ranking", "mapping", "excluded", "gene_sets"])
         layout.addWidget(self.export_choice)
@@ -307,6 +310,10 @@ class GSEAPage(QWidget):
         results = self.current["tables"]["results"]
         selected = results[(results.collection == collection) & (results.set_id == set_id)]
         leading = selected.iloc[0].leading_edge_genes if len(selected) else ""
+        leading_members={item.strip() for item in str(leading).replace(";",",").split(",") if item.strip()}
+        member_frame=pd.DataFrame({"ncbi_gene_id":members,"membership_role":["leading_edge" if item in leading_members else "documented_set_member" for item in members],
+                                   "collection":collection,"set_id":set_id})
+        self.fill(self.member_table,member_frame)
         self.members.setText(f"Members ({len(members)}): {', '.join(members)}. "
                              f"Leading edge: {leading or 'None'}.")
 

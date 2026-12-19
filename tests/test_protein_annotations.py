@@ -58,11 +58,13 @@ def manager_fixture(tmp_path):
     class Complex(BaseDB):
         def get_complexes_for_uniprot(self,x):return [{"complex_id":"CPX-1","recommended_name":"Complex"}]
         def get_direct_participants(self,x):return [{"complex_id":x,"participant":"P12345","stoichiometry":2,"alternative":False}]
+        def get_proteins_for_complex(self,x):return [{"complex_id":x,"uniprot_accession":"P12345","stoichiometry":2}]
         def get_nested_complexes(self,x):return [{"parent_complex_id":x,"child_complex_id":"CPX-2"}]
     class String(BaseDB):
         def lookup_alias(self,x):return {"mapping_status":"mapped_unique","candidate_string_ids":["9606.P1"]}
         def lookup_uniprot(self,x):return {"input_identifier":x,"mapping_status":"mapped_unique","candidate_string_ids":["9606.P1"]}
         def get_neighbors(self,x,kind):return [{"protein_a":"9606.P1","protein_b":"9606.P2","combined_score":900,"network_type":kind}]
+        def get_protein(self,x):return {"string_protein_id":x,"preferred_name":"PARTNER"}
     class Bio(BaseDB):
         def query(self,*a,**k):return [{"interaction_id":"I1","interaction_type":"physical","experimental_system":"Affinity Capture-MS","publication":"PMID:2","throughput":"High Throughput"}]
     class Mt(BaseDB):
@@ -96,6 +98,18 @@ def test_absent_incompatible_and_export_provenance(tmp_path):
     result=service.query("Localization",identity());assert "incompatible organism" in result.state
     out=service.export(result,identity(),tmp_path/"export")
     text=(out/"provenance.json").read_text();assert "No annotation is not evidence" in text and "queried_identifiers" in text
+
+
+def test_isoform_specific_sources_do_not_fall_back_to_gene_or_canonical_complex(tmp_path):
+    project=create_project(tmp_path,"Isoform");manager=manager_fixture(tmp_path);captured=[]
+    manager.gene_ontology._query=lambda sql,values:(captured.append(values) or pd.DataFrame())
+    iso=BiologicalIdentity("9606|isoform|p12345-2|","isoform","mapped","9606","Homo sapiens","","D",
+                           {"uniprot_accession":("P12345-2",),"gene_symbol":("GENE1",)})
+    service=ProteinAnnotationService(project,manager)
+    service.functions(iso)
+    assert "P12345-2" in captured[0] and "GENE1" not in captured[0]
+    result=service.complexes(iso)
+    assert result.tables=={} and "isoform-specific" in result.state
 
 
 @pytest.fixture(scope="module")

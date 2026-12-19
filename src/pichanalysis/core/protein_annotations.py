@@ -102,8 +102,9 @@ class ProteinAnnotationService:
         if not db.is_ready(): return AnnotationResult("Gene Ontology", "Database not installed")
         if not self._compatible(identity, manifest): return AnnotationResult("Gene Ontology", "Database incompatible with entity organism")
         clauses, values = [], []
-        for column, ids in (("db_object_id", _ids(identity, "uniprot_accession")),
-                            ("gene_symbol", _ids(identity, "gene_symbol"))):
+        lookups=[("db_object_id",_ids(identity,"uniprot_accession"))]
+        if not _ids(identity,"uniprot_accession"):lookups.append(("gene_symbol",_ids(identity,"gene_symbol")))
+        for column, ids in lookups:
             for value in ids: clauses.append(f"a.{column}=?"); values.append(value)
         if not clauses: return AnnotationResult("Gene Ontology", "Entity not mapped to a supported GO identifier")
         holders = ",".join("?" * len(aspects)); values.extend(aspects)
@@ -126,7 +127,8 @@ class ProteinAnnotationService:
             for column, ids in (("gene_symbol", _ids(identity,"gene_symbol")),("ncbi_gene_id",_ids(identity,"ncbi_gene_id")),("uniprot_accession",_ids(identity,"uniprot_accession"))):
                 if column in genes:
                     for value in ids: mask |= genes[column].str.split(";").apply(lambda parts: value in parts)
-            rows = genes.loc[mask]
+            rows = genes.loc[mask].copy()
+            if not rows.empty:rows["annotation_granularity"]="gene"
             tables["MitoCarta"] = rows; provenance.append(_manifest("MitoCarta", mito))
             states.append("MitoCarta: no records" if rows.empty else "MitoCarta: available")
             sub = mito.subcompartment_membership_path()
@@ -140,6 +142,7 @@ class ProteinAnnotationService:
             records=[]
             for identifier in ids: records.extend(db.query(identifier))
             tables[label]=_frame(records).drop_duplicates() if records else pd.DataFrame()
+            if not tables[label].empty:tables[label]["annotation_granularity"]="gene"
             states.append(f"{label}: no records" if not records else f"{label}: available")
         go=self._go(identity,("C",)); tables.update(go.tables); provenance.extend(go.provenance); states.append("GO CC: "+go.state)
         return AnnotationResult("Localization"," | ".join(states),tables,provenance,limitations)
@@ -183,7 +186,9 @@ class ProteinAnnotationService:
         mito=self.manager.mitocarta
         if mito.is_ready() and _ids(identity,"gene_symbol"):
             membership=pd.read_csv(mito.pathway_membership_path(),dtype=str,keep_default_na=False)
-            rows=membership[membership.gene_symbol.isin(_ids(identity,"gene_symbol"))]; tables["MitoPathways"]=rows
+            rows=membership[membership.gene_symbol.isin(_ids(identity,"gene_symbol"))].copy()
+            if not rows.empty:rows["annotation_granularity"]="gene"
+            tables["MitoPathways"]=rows
             provenance.append(_manifest("MitoPathways",mito)); states.append("MitoPathways: no records" if rows.empty else "MitoPathways: available")
         else: states.append("MitoPathways: database not installed or entity not mapped")
         return AnnotationResult("Pathways"," | ".join(states),tables,provenance,["Pathway membership does not imply activation or inhibition."])
@@ -204,12 +209,16 @@ class ProteinAnnotationService:
     def complexes(self, identity):
         db=self.manager.complex_portal
         if not db.is_ready(): return AnnotationResult("Complexes","Database not installed")
+        if identity.entity_type=="isoform":
+            return AnnotationResult("Complexes","No isoform-specific query was performed",{},[_manifest("Complex Portal",db)],
+                ["Canonical-protein complex membership is not transferred to an isoform without explicit evidence."])
         rows=[]
         for accession in _ids(identity,"uniprot_accession"): rows.extend(db.get_complexes_for_uniprot(accession))
-        complexes=_frame(rows).drop_duplicates() if rows else pd.DataFrame(); participants=[]; nested=[]
-        for cid in complexes.get("complex_id",[]): participants.extend(db.get_direct_participants(cid)); nested.extend(db.get_nested_complexes(cid))
+        complexes=_frame(rows).drop_duplicates() if rows else pd.DataFrame(); participants=[]; proteins=[]; nested=[]
+        for cid in complexes.get("complex_id",[]):
+            participants.extend(db.get_direct_participants(cid));proteins.extend(db.get_proteins_for_complex(cid));nested.extend(db.get_nested_complexes(cid))
         return AnnotationResult("Complexes","Query completed with no records" if complexes.empty else "Available",
-            {"Complexes":complexes,"Documented participants":_frame(participants),"Subcomplexes":_frame(nested)},[_manifest("Complex Portal",db)],
+            {"Complexes":complexes,"Documented participants":_frame(participants),"Protein participants":_frame(proteins),"Subcomplexes":_frame(nested)},[_manifest("Complex Portal",db)],
             ["Co-detection of participants is not evidence of complex assembly or activity."])
 
     def interactions(self, identity):
@@ -221,7 +230,14 @@ class ProteinAnnotationService:
             for accession in _ids(identity,"uniprot_accession"):
                 mapping=string.lookup_uniprot(accession); mappings.append(mapping)
                 if mapping["mapping_status"]=="mapped_unique":
-                    sid=mapping["candidate_string_ids"][0]; functional.extend(string.get_neighbors(sid,"functional")); physical.extend(string.get_neighbors(sid,"physical"))
+                    sid=mapping["candidate_string_ids"][0]
+                    def neighbors(kind):
+                        enriched=[]
+                        for edge in string.get_neighbors(sid,kind):
+                            other=edge["protein_b"] if edge["protein_a"]==sid else edge["protein_a"]
+                            enriched.append({**edge,"query_string_id":sid,"string_protein_id":other,**(string.get_protein(other) or {})})
+                        return enriched
+                    functional.extend(neighbors("functional"));physical.extend(neighbors("physical"))
             tables.update({"STRING mapping":_frame(mappings),"STRING functional":_frame(functional),"STRING physical":_frame(physical)})
             provenance.append(_manifest("STRING",string)); states.append("STRING: no records" if not functional and not physical else "STRING: available")
         bio=self.manager.biogrid
@@ -229,7 +245,15 @@ class ProteinAnnotationService:
         else:
             records=[]
             for kind in ("uniprot_accession","gene_symbol","ncbi_gene_id"):
-                for value in _ids(identity,kind): records.extend(bio.query(value,taxonomy_id=identity.tax_id or None))
+                for value in _ids(identity,kind):
+                    for record in bio.query(value,taxonomy_id=identity.tax_id or None):
+                        side="a" if value in {record.get(name,"") for name in ("biogrid_a","entrez_a","symbol_a","swissprot_a","trembl_a","refseq_a")} else "b"
+                        other="b" if side=="a" else "a"
+                        records.append({**record,"query_identifier":value,
+                            "interactor_biogrid_id":record.get("biogrid_"+other,""),
+                            "interactor_gene_symbol":record.get("symbol_"+other,""),
+                            "interactor_uniprot_accession":record.get("swissprot_"+other,"") or record.get("trembl_"+other,""),
+                            "interactor_tax_id":record.get("tax_id_"+other,"")})
             tables["BioGRID evidence"]=_frame(records).drop_duplicates() if records else pd.DataFrame(); provenance.append(_manifest("BioGRID",bio)); states.append("BioGRID: no records" if not records else "BioGRID: available")
         return AnnotationResult("Interactions"," | ".join(states),tables,provenance,["STRING functional associations are not presented as physical interactions.","Scores from STRING and BioGRID are never combined."])
 

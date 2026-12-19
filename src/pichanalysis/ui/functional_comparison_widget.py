@@ -23,6 +23,14 @@ class ModulePanel(QWidget):
     context_requested = Signal(str, str, str, object)
     changed = Signal()
 
+    def protein_explorer_record(self):
+        if not hasattr(self,"result_tabs") or self.result_tabs.currentWidget() is not self.views.get("members"):
+            return None
+        record=self.views["members"].selected_record()
+        if not record or not record.get("member_id"):return None
+        return {**record,"original_identifier":record["member_id"],
+                "membership_role":"functional_comparison_member","functional_module":self.module}
+
     def __init__(self, module: str):
         super().__init__()
         # Import at construction time to reuse 20B's sortable/searchable table

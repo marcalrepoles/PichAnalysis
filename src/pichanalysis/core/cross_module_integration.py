@@ -136,8 +136,37 @@ def _historical_mapping(project, run_id):
     return output
 
 
+def _historical_gsea(project,run_id):
+    from . import gsea_analysis
+    loaded=gsea_analysis.load_run(project,run_id);tables=dict(loaded["tables"])
+    documented=tables["gene_sets"].rename(columns={"gene_id":"ncbi_gene_id"}).copy()
+    documented["membership_role"]="documented_set_member"
+    leading=[]
+    for row in tables["results"].to_dict("records"):
+        for gene in tokens(row.get("leading_edge_genes")):
+            leading.append({"ncbi_gene_id":gene,"collection":row.get("collection",""),"set_id":row.get("set_id",""),
+                            "membership_role":"leading_edge","set_status":row.get("status","")})
+    tables["documented_members"]=documented;tables["leading_edge_members"]=pd.DataFrame(leading)
+    return {"run_root":loaded["root"],"metadata":loaded["metadata"],"tables":tables}
+
+
+def _historical_comparison(project,run_id):
+    from . import experiment_comparison
+    loaded=experiment_comparison.load_run(project,run_id);tables={}
+    kind=str(loaded["config"].get("comparison_type",loaded["config"].get("identity_type","")))
+    column={"uniprot":"uniprot_accession","gene_symbol":"gene_symbol","ncbi_gene_id":"ncbi_gene_id"}.get(kind,"original_identifier")
+    for name,frame in loaded["tables"].items():
+        frame=frame.copy()
+        if "comparison_entity" in frame:
+            frame[column]=frame["comparison_entity"];frame["original_identifier"]=frame["comparison_entity"]
+        tables[name]=frame
+    metadata={**loaded["manifest"],"run_id":run_id,"source_projects":[loaded["config"].get(side,{}).get("source_project","") for side in ("a","b")],
+              "comparison_config":loaded["config"]}
+    return {"run_root":loaded["run_root"],"metadata":metadata,"tables":tables}
+
+
 def default_registry():
-    from . import (complex_analysis, differential_analysis, go_analysis,
+    from . import (complex_analysis, differential_analysis, experiment_comparison, go_analysis, gsea_analysis,
         interpro_pfam_analysis, kegg_analysis, mapping_analysis, mitocarta_analysis,
         mtdna_analysis, presence_analysis, proteomics_qc, reactome_analysis,
         string_analysis)
@@ -166,6 +195,11 @@ def default_registry():
             ("feature_metadata", "feature_detection"), True),
         ("differential", differential_analysis.list_runs, differential_analysis.load_run,
             ("all_results", "qualitative_candidates"), True),
+        ("gsea", gsea_analysis.list_runs, _historical_gsea,
+            ("documented_members", "leading_edge_members"), False),
+        ("experiment_comparison", experiment_comparison.list_runs, _historical_comparison,
+            ("shared", "a_only", "b_only", "master_comparison", "exclusive_maintained",
+             "detection_first_first", "differential_comparison", "ambiguous"), False),
     ):
         registry.register(CrossModuleAdapter(module_id, listing, loader, tables, row_level))
     return registry
