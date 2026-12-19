@@ -25,6 +25,7 @@ from .complex_portal_database import ComplexPortalDatabase
 from .mtdna_evidence_database import MtdnaEvidenceDatabase
 from .gene_ontology_database import GeneOntologyDatabase
 from .localization_database import LocalizationDatabase
+from .biogrid_database import BioGridDatabase
 
 PATHWAY_ANALYSIS_TABLES=("ncbi_geneid_to_kegg.tsv","kegg_to_ncbi_geneid.tsv","uniprot_to_kegg.tsv","kegg_to_uniprot.tsv")
 
@@ -51,6 +52,7 @@ class DatabaseManager:
         self.mtdna_evidence = MtdnaEvidenceDatabase(self.root)
         self.hpa = LocalizationDatabase(self.root, "hpa")
         self.compartments = LocalizationDatabase(self.root, "compartments")
+        self.biogrid = BioGridDatabase(self.root)
         self._cancel = threading.Event()
         self.logger = logging.getLogger("pichanalysis.database_manager")
         if not self.logger.handlers:

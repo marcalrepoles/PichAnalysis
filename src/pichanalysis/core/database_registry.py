@@ -40,5 +40,6 @@ GENE_ONTOLOGY_HUMAN=DatabaseSpec("gene_ontology","Gene Ontology — Homo sapiens
 MTDNA_EVIDENCE_HUMAN=DatabaseSpec("mtdna_evidence","mtDNA Evidence — Homo sapiens","Homo sapiens","human","9606",("derived",))
 HPA_HUMAN=DatabaseSpec("hpa","Human Protein Atlas — Subcellular","Homo sapiens","human","9606",("subcellular_location",))
 COMPARTMENTS=DatabaseSpec("compartments","COMPARTMENTS","Selectable","multi","multi",("integrated","knowledge","experiments","textmining","predictions"))
+BIOGRID=DatabaseSpec("biogrid","BioGRID","Selectable","multi","multi",("physical","genetic"))
 
-DATABASE_REGISTRY = {item.database_id:item for item in (KEGG_HSA,REACTOME_HUMAN,MITOCARTA_HUMAN,STRING_HUMAN,COMPLEX_PORTAL_HUMAN,MTDNA_EVIDENCE_HUMAN,GENE_ONTOLOGY_HUMAN,HPA_HUMAN,COMPARTMENTS)}
+DATABASE_REGISTRY = {item.database_id:item for item in (KEGG_HSA,REACTOME_HUMAN,MITOCARTA_HUMAN,STRING_HUMAN,COMPLEX_PORTAL_HUMAN,MTDNA_EVIDENCE_HUMAN,GENE_ONTOLOGY_HUMAN,HPA_HUMAN,COMPARTMENTS,BIOGRID)}
