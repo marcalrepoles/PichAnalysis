@@ -48,6 +48,7 @@ from .string_page import StringAnalysisWorker
 from .complexes_page import ComplexAnalysisWorker
 from .mtdna_page import MtdnaAnalysisWorker
 from .project_page import ProjectPage
+from .protein_explorer_page import ProteinExplorerPage
 from .scripts_page import ScriptsPage
 
 
@@ -80,6 +81,7 @@ class MainWindow(QMainWindow):
         self.database_manager_page = DatabaseManagerPage()
         self.analyses_page = AnalysesPage(self.database_manager_page.manager)
         self.report_page = ConsolidatedReportPage()
+        self.protein_explorer_page = ProteinExplorerPage()
         self.analyses_page.proteomics_qc_page.runtime = self.runtime
         self.analyses_page.differential_analysis_page.runtime = self.runtime
         self.analyses_page.gsea_page.runtime = self.runtime
@@ -87,10 +89,11 @@ class MainWindow(QMainWindow):
         self.scripts_page.selection_changed.connect(self.statusBar().showMessage)
         self.statusBar().showMessage(self.scripts_page.selection_status.text())
         self.navigation = QListWidget()
-        self.navigation.addItems(["Project", "Data", "Analyses", "Database Manager", "Reports", "Scripts / Logs"])
+        self.navigation.addItems(["Project", "Data", "Analyses", "Database Manager", "Protein Explorer", "Reports", "Scripts / Logs"])
         self.navigation.setFixedWidth(170)
         self.pages = QStackedWidget()
-        for page in (self.project_page, self.data_page, self.analyses_page, self.database_manager_page, self.report_page, self.scripts_page):
+        for page in (self.project_page, self.data_page, self.analyses_page, self.database_manager_page,
+                     self.protein_explorer_page, self.report_page, self.scripts_page):
             self.pages.addWidget(page)
         container = QWidget()
         layout = QHBoxLayout(container)
@@ -151,6 +154,10 @@ class MainWindow(QMainWindow):
             self.navigation.item(2).flags() | self.navigation.item(2).flags().ItemIsEnabled
             if enabled else self.navigation.item(2).flags() & ~self.navigation.item(2).flags().ItemIsEnabled
         )
+        self.navigation.item(4).setFlags(
+            self.navigation.item(4).flags() | self.navigation.item(4).flags().ItemIsEnabled
+            if enabled else self.navigation.item(4).flags() & ~self.navigation.item(4).flags().ItemIsEnabled
+        )
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if ((self.mapping_worker and self.mapping_worker.isRunning()) or
@@ -197,6 +204,7 @@ class MainWindow(QMainWindow):
         self._set_project_enabled(True)
         self._restore_data()
         self.analyses_page.set_project(project)
+        self.protein_explorer_page.set_project(project)
         self.report_page.set_project(project)
         self.scripts_page.set_project_scripts(project.root / "scripts" / "runs")
         try:
