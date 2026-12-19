@@ -38,5 +38,7 @@ STRING_HUMAN=DatabaseSpec("string","STRING — Homo sapiens","Homo sapiens","hum
 COMPLEX_PORTAL_HUMAN=DatabaseSpec("complex_portal","Complex Portal — Homo sapiens","Homo sapiens","human","9606",("curated_complexes",))
 GENE_ONTOLOGY_HUMAN=DatabaseSpec("gene_ontology","Gene Ontology — Homo sapiens","Homo sapiens","human","9606",("ontology","annotations"))
 MTDNA_EVIDENCE_HUMAN=DatabaseSpec("mtdna_evidence","mtDNA Evidence — Homo sapiens","Homo sapiens","human","9606",("derived",))
+HPA_HUMAN=DatabaseSpec("hpa","Human Protein Atlas — Subcellular","Homo sapiens","human","9606",("subcellular_location",))
+COMPARTMENTS=DatabaseSpec("compartments","COMPARTMENTS","Selectable","multi","multi",("integrated","knowledge","experiments","textmining","predictions"))
 
-DATABASE_REGISTRY = {KEGG_HSA.database_id: KEGG_HSA,REACTOME_HUMAN.database_id:REACTOME_HUMAN,MITOCARTA_HUMAN.database_id:MITOCARTA_HUMAN,STRING_HUMAN.database_id:STRING_HUMAN,COMPLEX_PORTAL_HUMAN.database_id:COMPLEX_PORTAL_HUMAN,MTDNA_EVIDENCE_HUMAN.database_id:MTDNA_EVIDENCE_HUMAN,GENE_ONTOLOGY_HUMAN.database_id:GENE_ONTOLOGY_HUMAN}
+DATABASE_REGISTRY = {item.database_id:item for item in (KEGG_HSA,REACTOME_HUMAN,MITOCARTA_HUMAN,STRING_HUMAN,COMPLEX_PORTAL_HUMAN,MTDNA_EVIDENCE_HUMAN,GENE_ONTOLOGY_HUMAN,HPA_HUMAN,COMPARTMENTS)}

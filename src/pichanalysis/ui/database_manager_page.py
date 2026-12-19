@@ -20,6 +20,7 @@ from .string_database_card import StringDatabaseCard, StringDownloadWorker
 from .complex_portal_database_card import ComplexPortalDatabaseCard
 from .mtdna_evidence_card import MtdnaEvidenceCard
 from .gene_ontology_card import GeneOntologyCard
+from .localization_database_card import LocalizationDatabaseCard
 
 ACADEMIC_NOTICE = (
     "The KEGG REST API is provided for academic use by academic users. "
@@ -263,6 +264,10 @@ class DatabaseManagerPage(QWidget):
         layout.addWidget(self.gene_ontology_card)
         self.mtdna_evidence_card = MtdnaEvidenceCard(self.manager)
         layout.addWidget(self.mtdna_evidence_card)
+        self.hpa_card = LocalizationDatabaseCard(self.manager, "hpa")
+        self.compartments_card = LocalizationDatabaseCard(self.manager, "compartments")
+        layout.addWidget(self.hpa_card)
+        layout.addWidget(self.compartments_card)
         self.gene_ontology_card.snapshot_changed.connect(self.mtdna_evidence_card.refresh)
         layout.addStretch()
         self.refresh()
@@ -364,6 +369,8 @@ class DatabaseManagerPage(QWidget):
         self.complex_portal_card.refresh()
         self.gene_ontology_card.refresh()
         self.mtdna_evidence_card.refresh()
+        self.hpa_card.refresh()
+        self.compartments_card.refresh()
 
     def _refresh_interpro(self):
         database=self.manager.interpro;manifest=database.metadata_manifest();running=bool(self.interpro_worker and self.interpro_worker.isRunning());state=DatabaseState.DOWNLOADING if running else database.state()
@@ -593,6 +600,8 @@ class DatabaseManagerPage(QWidget):
             or self.complex_portal_card.is_running()
             or self.gene_ontology_card.is_running()
             or self.mtdna_evidence_card.is_running()
+            or self.hpa_card.is_running()
+            or self.compartments_card.is_running()
         )
 
     def _open_folder(self) -> None:
