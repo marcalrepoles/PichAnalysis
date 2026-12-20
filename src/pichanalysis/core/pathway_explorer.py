@@ -42,7 +42,8 @@ class BiologicalEntity:
     name: str = ""
     organism_code: str = ""
     mapped_identifiers: tuple[str, ...] = ()
-    resolution_state: str = "Original KEGG identifier"
+    resolution_state: str = "Original source identifier"
+    attributes: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class PathwayModel:
     provenance: dict[str, Any]
     limitations: list[str]
     compartments: dict[str, str] = field(default_factory=dict)
+    hierarchy: list[dict[str, str]] = field(default_factory=list)
 
     def entity_occurrences(self, entity_id: str) -> list[GraphicElement]:
         return [graphic for graphic in self.graphics if entity_id in graphic.entity_ids]
@@ -361,6 +363,104 @@ class KEGGPathwayRepository:
 
 def manager_snapshot_root(manager) -> Path:
     return Path(manager.snapshots_root)
+
+
+class ReactomePathwayRepository:
+    """Read-only adapter for the flat files currently stored by ReactomeDatabase.
+
+    These files describe pathways, hierarchy and reference identifier-to-pathway
+    associations.  They do not describe Reactome PhysicalEntity instances or
+    diagram coordinates, so this adapter never claims that they do.
+    """
+    def __init__(self, database_manager, snapshot_id: str | None = None):
+        self.database = database_manager.reactome
+        candidate = self.database.snapshots / snapshot_id if snapshot_id else self.database.active_snapshot()
+        manifest = self.database.manifest(candidate) if candidate else {}
+        self.snapshot = candidate if candidate and candidate.is_dir() and str(manifest.get("status", "")) == "Ready" else None
+        self.manifest = manifest if self.snapshot else {}
+
+    @property
+    def state(self) -> str:
+        if not self.snapshot:
+            return "Reactome database is not installed or the requested historical snapshot is unavailable."
+        return "Ready"
+
+    def _raw(self, name: str) -> Path:
+        return self.snapshot / "raw" / name
+
+    def _table(self, name: str, columns: tuple[str, ...]) -> pd.DataFrame:
+        path = self._raw(name)
+        if not path.is_file():return pd.DataFrame(columns=columns)
+        return pd.read_csv(path, sep="\t", header=None, names=columns, dtype=str,
+                           usecols=range(len(columns)), on_bad_lines="skip").fillna("")
+
+    def _diagram_index(self) -> dict[str, str]:
+        path = self.snapshot / "diagram_index.csv" if self.snapshot else None
+        if not path or not path.is_file():return {}
+        try:
+            frame=pd.read_csv(path,dtype=str).fillna("")
+            return dict(zip(frame.Reactome_ID.str.upper(),frame.relative_path))
+        except (OSError,ValueError,AttributeError):return {}
+
+    def _diagram_path(self, stable_id: str) -> Path | None:
+        relative=self._diagram_index().get(stable_id.upper())
+        if not relative:return None
+        root=(self.snapshot/"diagrams").resolve();path=(root/relative).resolve()
+        return path if path.is_file() and root in path.parents else None
+
+    def catalog(self) -> pd.DataFrame:
+        columns=("stable_id","name","species")
+        pathways=self._table("ReactomePathways.txt",columns)
+        pathways=pathways[pathways.species.eq("Homo sapiens")].copy()
+        if pathways.empty:
+            return pd.DataFrame(columns=("pathway_id","name","organism_code","tax_id","category","source","version","snapshot_id","has_structure","has_diagram","map_scope","inference_status"))
+        relations=self._table("ReactomePathwaysRelation.txt",("parent","child"))
+        names=dict(zip(pathways.stable_id,pathways.name));parents={}
+        for row in relations.to_dict("records"):
+            if row["child"] in names and row["parent"] in names:parents.setdefault(row["child"],[]).append(names[row["parent"]])
+        pathways["pathway_id"]=pathways.stable_id;pathways["organism_code"]="R-HSA";pathways["tax_id"]=str(self.manifest.get("tax_id","9606"));pathways["category"]=pathways.stable_id.map(lambda value:"; ".join(parents.get(value,[])) or "Top-level or unavailable")
+        pathways["source"]="Reactome";pathways["version"]=str(self.manifest.get("release_version") or "Unknown");pathways["snapshot_id"]=self.snapshot.name;pathways["has_structure"]=False;index=self._diagram_index();pathways["has_diagram"]=pathways.stable_id.str.upper().isin(index);pathways["map_scope"]="curated pathway database";pathways["inference_status"]="Not documented by installed flat files"
+        return pathways[["pathway_id","name","organism_code","tax_id","category","source","version","snapshot_id","has_structure","has_diagram","map_scope","inference_status"]]
+
+    def search(self,query="",*,organism="",category="",exact=False)->pd.DataFrame:
+        frame=self.catalog()
+        if frame.empty:return frame
+        if organism:frame=frame[frame.organism_code.eq(organism)]
+        if category:frame=frame[frame.category.str.contains(category,case=False,regex=False)]
+        query=query.strip()
+        if not query:return frame.reset_index(drop=True)
+        mask=frame.pathway_id.str.casefold().eq(query.casefold())|frame.name.str.casefold().eq(query.casefold())
+        if not exact:mask|=frame.pathway_id.str.contains(query,case=False,regex=False)|frame.name.str.contains(query,case=False,regex=False)|frame.category.str.contains(query,case=False,regex=False)
+        wanted=set()
+        for filename,columns in (("UniProt2Reactome.txt",("identifier","pathway_id","name","evidence","species")),("NCBI2Reactome.txt",("identifier","pathway_id","name","evidence","species"))):
+            mapping=self._table(filename,columns);matching=mapping.apply(lambda column:column.str.contains(query,case=False,regex=False)).any(axis=1);wanted.update(mapping.loc[matching,"pathway_id"])
+        return frame[mask|frame.pathway_id.isin(wanted)].reset_index(drop=True)
+
+    def load(self,pathway_id:str)->PathwayModel:
+        rows=self.catalog();rows=rows[rows.pathway_id.eq(pathway_id)]
+        if rows.empty:raise LookupError(f"Reactome pathway {pathway_id} is not available in snapshot {self.snapshot.name if self.snapshot else 'unavailable'}.")
+        row=rows.iloc[0];entities=[]
+        definitions=(("UniProt2Reactome.txt","UniProt"),("NCBI2Reactome.txt","NCBI Gene"))
+        for filename,kind in definitions:
+            mapping=self._table(filename,("identifier","pathway_id","name","evidence","species"));mapping=mapping[(mapping.pathway_id.eq(pathway_id))&(mapping.species.eq("Homo sapiens"))]
+            for index,item in enumerate(mapping.to_dict("records")):
+                identifier=item["identifier"];entities.append(BiologicalEntity(f"reference-association:{kind}:{identifier}:{index}",identifier,"ReferenceEntityAssociation",item["name"],"R-HSA",(f"{kind}:{identifier}",),"Reference identifier associated with pathway; no PhysicalEntity identity is installed",{"stable_id":"","reference_database":kind,"reference_identifier":identifier,"uniprot_accession":identifier if kind=="UniProt" else "","isoform":identifier if kind=="UniProt" and "-" in identifier else "","evidence":item["evidence"],"species":item["species"],"provenance_file":filename}))
+        relations=self._table("ReactomePathwaysRelation.txt",("parent","child"));catalog=self.catalog();names=dict(zip(catalog.pathway_id,catalog.name));hierarchy=[]
+        for item in relations.to_dict("records"):
+            if item["parent"]==pathway_id and item["child"] in names:hierarchy.append({"relationship":"child pathway","stable_id":item["child"],"name":names[item["child"]]})
+            elif item["child"]==pathway_id and item["parent"] in names:hierarchy.append({"relationship":"parent pathway","stable_id":item["parent"],"name":names[item["parent"]]})
+        image=self._diagram_path(pathway_id);files=[]
+        manifest_files={item.get("filename"):item for item in self.manifest.get("files",[])}
+        for filename in ("ReactomePathways.txt","ReactomePathwaysRelation.txt","UniProt2Reactome.txt","NCBI2Reactome.txt","humanPathwaysWithDiagrams.txt","pathway2summation.txt"):
+            path=self._raw(filename);info=manifest_files.get(filename,{})
+            if path.is_file():files.append({"path":path.relative_to(self.snapshot).as_posix(),"sha256":info.get("sha256") or _sha256(path)})
+        if image:files.append({"path":image.relative_to(self.snapshot).as_posix(),"sha256":_sha256(image)})
+        summaries=self._table("pathway2summation.txt",("pathway_id","summary"));summary="; ".join(summaries.loc[summaries.pathway_id.eq(pathway_id),"summary"].tolist())
+        diagram_info=self.manifest.get("components",{}).get("diagrams",{});provenance={"source":"Reactome","version":str(row.version),"snapshot_id":self.snapshot.name,"organism":"Homo sapiens","tax_id":str(row.tax_id),"license":"Data: CC0; pathway diagrams: CC BY 4.0","obtained_at":self.manifest.get("retrieved_at",self.manifest.get("download_completed_at","Unknown")),"files":files,"summary":summary,"structure_origin":"Reactome flat mapping and hierarchy files","diagram_origin":diagram_info.get("source_url",diagram_info.get("source","Unknown")),"image_structure_compatible":False}
+        limitations=["Installed Reactome flat files do not contain PhysicalEntity instances, reactions, complexes, sets, compartments, modifications or graphical coordinates.","Reference identifier associations must not be interpreted as physical entities or reaction participants.","The local Reactome PNG is static because no matching diagram structure is installed and version-level diagram/structure compatibility cannot be established."]
+        if not image:limitations.append("Official Reactome diagram is unavailable in this snapshot.")
+        reference=PathwayRef("Reactome",pathway_id,"R-HSA",str(row.tax_id),self.snapshot.name)
+        return PathwayModel(reference,pathway_id,str(row["name"]),entities,[],[],[],{},image,None,provenance,limitations,hierarchy=hierarchy)
 
 
 def state_path(project: Project) -> Path:
