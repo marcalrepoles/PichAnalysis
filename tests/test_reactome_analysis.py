@@ -163,8 +163,12 @@ def test_python_to_r_scientific_smoke_and_persistence(tmp_path):
     assert len(outputs.hierarchy) == 2
     assert len(outputs.frequency) == 3
     assert len(outputs.enrichment) == 3
+    assert outputs.enrichment["FDR"].tolist() == [1.0, 1.0, 1.0]
     assert outputs.workbook.is_file() and outputs.workbook.stat().st_size > 0
     assert len(outputs.graphs) == 6 and all(path.stat().st_size > 0 for path in outputs.graphs)
+    for graph in outputs.graphs:
+        signature = graph.read_bytes()[:8]
+        assert signature.startswith(b"%PDF-") if graph.suffix == ".pdf" else signature == b"\x89PNG\r\n\x1a\n"
     assert outputs.metadata["snapshot_id"] == snapshot.name
     assert outputs.metadata["source"] == "Local Reactome snapshot"
     assert outputs.run_root.is_dir() and outputs.provenance_root.is_dir()
