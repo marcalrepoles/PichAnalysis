@@ -33,6 +33,7 @@ from ..core.presence_analysis import (
     build_presence_arguments, export_presence, read_presence_outputs,
 )
 from ..core.project import Project, ProjectError, create_project, open_project
+from ..core.project_management import audit_project,copy_project,create_backup,move_project,restore_backup
 from ..core.r_runtime import RRuntime
 from ..core.resources import r_script, r_scripts_dir
 from ..version import __version__
@@ -118,6 +119,7 @@ class MainWindow(QMainWindow):
         self.project_page.new_button.clicked.connect(self._new_project)
         self.project_page.open_button.clicked.connect(self._open_project)
         self.project_page.folder_button.clicked.connect(self._open_folder)
+        self.project_page.close_button.clicked.connect(self._close_project);self.project_page.rename_button.clicked.connect(self._rename_project);self.project_page.copy_button.clicked.connect(self._copy_project);self.project_page.move_button.clicked.connect(self._move_project);self.project_page.backup_button.clicked.connect(self._backup_project);self.project_page.restore_button.clicked.connect(self._restore_project_backup);self.project_page.audit_button.clicked.connect(self._audit_project)
         self.data_page.import_button.clicked.connect(self._import_data)
         self.data_page.save_mapping_requested.connect(self._save_mapping)
         self.scripts_page.test_requested.connect(self._test_r)
@@ -163,18 +165,8 @@ class MainWindow(QMainWindow):
 
     def _set_project_enabled(self, enabled: bool) -> None:
         self.data_page.import_button.setEnabled(enabled)
-        self.navigation.item(2).setFlags(
-            self.navigation.item(2).flags() | self.navigation.item(2).flags().ItemIsEnabled
-            if enabled else self.navigation.item(2).flags() & ~self.navigation.item(2).flags().ItemIsEnabled
-        )
-        self.navigation.item(4).setFlags(
-            self.navigation.item(4).flags() | self.navigation.item(4).flags().ItemIsEnabled
-            if enabled else self.navigation.item(4).flags() & ~self.navigation.item(4).flags().ItemIsEnabled
-        )
-        self.navigation.item(5).setFlags(
-            self.navigation.item(5).flags() | self.navigation.item(5).flags().ItemIsEnabled
-            if enabled else self.navigation.item(5).flags() & ~self.navigation.item(5).flags().ItemIsEnabled
-        )
+        for index in (2,4,5,6,7,8):
+            item=self.navigation.item(index);item.setFlags(item.flags() | item.flags().ItemIsEnabled if enabled else item.flags() & ~item.flags().ItemIsEnabled)
 
     def _open_protein_explorer(self, identity) -> None:
         self.navigation.setCurrentRow(4)
@@ -326,6 +318,43 @@ class MainWindow(QMainWindow):
     def _open_folder(self) -> None:
         if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.root))):
             QMessageBox.warning(self, "Folder", "Could not open the project folder.")
+    def _close_project(self):
+        if not self.project:return
+        self.logger.info("Project closed");self.project=None;self.runtime.set_project(None);self._configure_log();self.project_page.clear_project();self._set_project_enabled(False);self.navigation.setCurrentRow(0)
+    def _rename_project(self):
+        if not self.project:return
+        name,ok=QInputDialog.getText(self,"Rename project","New project name:",text=self.project.name)
+        if ok and name.strip() and name.strip()!=self.project.name:
+            for handler in tuple(self.logger.handlers):handler.close();self.logger.removeHandler(handler)
+            try:self._activate_project(move_project(self.project,self.project.root.parent,name.strip()),"Project renamed")
+            except (ProjectError,OSError) as error:self._configure_log();QMessageBox.warning(self,"Could not rename project",str(error))
+    def _copy_project(self):
+        if not self.project:return
+        parent=QFileDialog.getExistingDirectory(self,"Choose destination parent folder");name,ok=QInputDialog.getText(self,"Copy project","Copied project name:",text=self.project.name+" Copy")
+        if parent and ok and name.strip():
+            try:self._activate_project(copy_project(self.project,Path(parent),name.strip()),"Project copied and opened")
+            except (ProjectError,OSError) as error:QMessageBox.warning(self,"Could not copy project",str(error))
+    def _move_project(self):
+        if not self.project:return
+        parent=QFileDialog.getExistingDirectory(self,"Choose new project parent folder")
+        if parent:
+            for handler in tuple(self.logger.handlers):handler.close();self.logger.removeHandler(handler)
+            try:self._activate_project(move_project(self.project,Path(parent)),"Project moved")
+            except (ProjectError,OSError) as error:self._configure_log();QMessageBox.warning(self,"Could not move project",str(error))
+    def _backup_project(self):
+        if not self.project:return
+        filename,_=QFileDialog.getSaveFileName(self,"Create portable project backup",self.project.name+".pichbackup","PichAnalysis backup (*.pichbackup)")
+        if filename:
+            try:create_backup(self.project,Path(filename));QMessageBox.information(self,"Backup complete",f"Validated backup created at {filename}. Shared databases, dependencies, cache and preferences were not duplicated.")
+            except (ProjectError,OSError) as error:QMessageBox.warning(self,"Backup failed",str(error))
+    def _restore_project_backup(self):
+        filename,_=QFileDialog.getOpenFileName(self,"Restore portable project backup","","PichAnalysis backup (*.pichbackup)");parent=QFileDialog.getExistingDirectory(self,"Choose restore parent folder") if filename else ""
+        if filename and parent:
+            try:self._activate_project(restore_backup(Path(filename),Path(parent)),"Project backup restored")
+            except (ProjectError,OSError) as error:QMessageBox.warning(self,"Restore failed",str(error))
+    def _audit_project(self):
+        if not self.project:return
+        issues=audit_project(self.project);text="No missing internal files or invalid input references were found." if not issues else "\n".join(f"{item['kind']}: {item.get('field','')} {item['path']}" for item in issues);QMessageBox.information(self,"Project integrity",text)
 
     def _import_data(self) -> None:
         if not self.project:
