@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGraphicsIt
 
 from ..core.pathway_explorer import (KEGGPathwayRepository, ReactomePathwayRepository, PathwayModel, PathwayRef,
     load_navigation_state, save_navigation_state)
+from ..core.pathway_overlays import LAYER_TYPES, OverlaySource, build_layer, discover_frozen_tables, load_frozen_table, suggested_fields
 
 
 class PathwayLoadWorker(QThread):
@@ -31,7 +32,7 @@ class PathwayGraphicsView(QGraphicsView):
         super().__init__();self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag);self.setRenderHints(self.renderHints())
         self._scene=QGraphicsScene(self);self.setScene(self._scene);self._rectangles={};self._model=None;self._overlay_items=[]
     def show_model(self,model:PathwayModel):
-        self._scene.clear();self._rectangles={};self._model=model
+        self._scene.clear();self._rectangles={};self._overlay_items=[];self._model=model
         native=model.reference.source=="Reactome" and bool(model.provenance.get("interactive_resources"))
         if model.image_path and model.image_path.is_file() and not native:
             pixmap=QPixmap(str(model.image_path));self._scene.addItem(QGraphicsPixmapItem(pixmap));self._scene.setSceneRect(pixmap.rect())
@@ -94,7 +95,8 @@ class PathwayGraphicsView(QGraphicsView):
             if not states:continue
             rect=base.boundingRect();count=len(states)
             for index,(layer,state) in enumerate(states):
-                segment=QGraphicsRectItem(rect.left()+rect.width()*index/count,rect.top(),rect.width()/count,rect.height(),base)
+                marker=layer.layer_type in {"Mitochondrial Evidence","mtDNA Evidence"}
+                segment=QGraphicsRectItem(rect.right()-7-index*7,rect.top()-3,7,7,base) if marker else QGraphicsRectItem(rect.left()+rect.width()*index/count,rect.top(),rect.width()/count,rect.height(),base)
                 color=self._state_color(state,layer);color.setAlphaF(max(0,min(1,float(opacity))));segment.setBrush(QBrush(color));segment.setPen(QPen(Qt.PenStyle.NoPen));segment.setToolTip(f"{layer.layer_type}: {state.get('status')}\n{state.get('classification','')}");self._overlay_items.append(segment)
     def export_graphic(self,path):
         path=str(path);rect=self._scene.sceneRect();suffix=Path(path).suffix.lower()
@@ -110,10 +112,10 @@ class PathwayCard(QWidget):
         super().__init__(parent);self.model=model
         layout=QVBoxLayout(self);heading=QLabel(f"<h2>{model.title}</h2><p>{model.reference.pathway_id} · {model.reference.organism_code or 'Reference map'} · snapshot {model.reference.snapshot_id}</p>")
         heading.setWordWrap(True);layout.addWidget(heading)
-        controls=QHBoxLayout();self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.fit=QPushButton("Fit to View");self.reset=QPushButton("Reset View");self.overlay_enabled=QCheckBox("Experimental overlay");self.overlay_enabled.setChecked(True);self.opacity=QSlider(Qt.Orientation.Horizontal);self.opacity.setRange(10,100);self.opacity.setValue(65);self.export_overlay_button=QPushButton("Export overlay…")
+        controls=QHBoxLayout();self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.fit=QPushButton("Fit to View");self.reset=QPushButton("Reset View");self.overlay_enabled=QCheckBox("Experimental overlay");self.overlay_enabled.setChecked(True);self.opacity=QSlider(Qt.Orientation.Horizontal);self.opacity.setRange(10,100);self.opacity.setValue(65);self.export_overlay_button=QPushButton("Export overlay…");self.legend=QLabel("No experimental overlay")
         for button in (self.zoom_in,self.zoom_out,self.fit,self.reset,self.overlay_enabled,self.opacity,self.export_overlay_button):controls.addWidget(button)
-        controls.addStretch();layout.addLayout(controls)
-        splitter=QSplitter();self.view=PathwayGraphicsView();splitter.addWidget(self.view)
+        controls.addStretch();layout.addLayout(controls);layout.addWidget(self.legend)
+        splitter=QSplitter();self.diagram_panel=QSplitter();self.view=PathwayGraphicsView();self.comparison_view=PathwayGraphicsView();self.diagram_panel.addWidget(self.view);self.diagram_panel.addWidget(self.comparison_view);self.comparison_view.hide();splitter.addWidget(self.diagram_panel)
         panels=QTabWidget();self.info=QLabel();self.info.setWordWrap(True);self.component_page=QWidget();component_layout=QVBoxLayout(self.component_page);self.component_filter=QLineEdit();self.component_filter.setPlaceholderText("Filter documented components");self.open_protein=QPushButton("Open selected protein in Protein Explorer");self.components=QTableWidget();self.components.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection);component_layout.addWidget(self.component_filter);component_layout.addWidget(self.open_protein);component_layout.addWidget(self.components);self.details=QLabel("Select a component or graphical element.");self.details.setWordWrap(True);self.relations=QTableWidget();self.reactions=QTableWidget();self.hierarchy=QTableWidget()
         panels.addTab(self.info,"Pathway Information");panels.addTab(self.component_page,"Components");panels.addTab(self.hierarchy,"Hierarchy");panels.addTab(self.relations,"Relations");panels.addTab(self.reactions,"Reactions");panels.addTab(self.details,"Selected Entity");splitter.addWidget(panels);splitter.setStretchFactor(0,3);splitter.setStretchFactor(1,2);layout.addWidget(splitter)
         self.view.show_model(model);self._populate();self.zoom_in.clicked.connect(lambda:self.view.zoom(1.25));self.zoom_out.clicked.connect(lambda:self.view.zoom(.8));self.fit.clicked.connect(self.view.fit);self.reset.clicked.connect(self.view.reset_view)
@@ -121,12 +123,29 @@ class PathwayCard(QWidget):
         if pathway_opener:self.hierarchy.cellDoubleClicked.connect(lambda row,_:pathway_opener(PathwayRef(model.reference.source,self.hierarchy.item(row,1).text(),model.reference.organism_code,model.reference.tax_id,model.reference.snapshot_id,model.reference.project_context,model.reference.experimental_context)))
         if protein_opener:self.open_protein.clicked.connect(lambda:protein_opener(self.model,self.components.item(self.components.currentRow(),0).data(Qt.ItemDataRole.UserRole)) if self.components.currentRow()>=0 else None)
         else:self.open_protein.setEnabled(False)
-        self.layers=[];self.overlay_enabled.toggled.connect(self._apply_layers);self.opacity.valueChanged.connect(self._apply_layers);self.export_overlay_button.clicked.connect(self._export_overlay)
-    def set_layers(self,layers):self.layers=list(layers);self._apply_layers()
-    def _apply_layers(self):self.view.apply_layers(self.layers,self.opacity.value()/100,self.overlay_enabled.isChecked())
+        self.mode=QComboBox();self.mode.addItems(["Split-node comparison","Side-by-side comparison"]);controls.insertWidget(4,self.mode)
+        self.layers=[];self.overlay_enabled.toggled.connect(self._apply_layers);self.opacity.valueChanged.connect(self._apply_layers);self.mode.currentIndexChanged.connect(self._apply_layers);self.export_overlay_button.clicked.connect(self._export_overlay)
+    def set_layers(self,layers):
+        self.layers=list(layers)
+        if len(self.layers)==2 and all(item.legend.get("kind")=="diverging" for item in self.layers) and self.layers[0].context.get("scale")==self.layers[1].context.get("scale"):
+            limit=max(float(item.legend.get("limit") or 0) for item in self.layers)
+            for item in self.layers:item.legend["limit"]=limit
+        descriptions=[]
+        for item in self.layers:
+            descriptions.append(f"{item.layer_type}: zero-centered ±{item.legend.get('limit')}" if item.legend.get("kind")=="diverging" else f"{item.layer_type}: categorical; gray = no information, white = not tested, amber = mixed")
+        if any(item.layer_type in {"Mitochondrial Evidence","mtDNA Evidence"} for item in self.layers):descriptions.append("Independent corner markers denote mitochondrial/mtDNA evidence; they do not change experimental colors.")
+        self.legend.setText(" | ".join(descriptions) or "No experimental overlay");self._apply_layers()
+    def _apply_layers(self):
+        side=self.mode.currentIndex()==1 and len(self.layers)>=2;self.comparison_view.setVisible(side)
+        if side:
+            self.comparison_view.show_model(self.model);self.view.apply_layers(self.layers[:1],self.opacity.value()/100,self.overlay_enabled.isChecked());self.comparison_view.apply_layers(self.layers[1:2],self.opacity.value()/100,self.overlay_enabled.isChecked())
+        else:self.view.apply_layers(self.layers,self.opacity.value()/100,self.overlay_enabled.isChecked())
     def _export_overlay(self):
         path,_=QFileDialog.getSaveFileName(self,"Export pathway overlay","","PNG image (*.png);;PDF document (*.pdf)")
-        if path:self.view.export_graphic(path)
+        if path:
+            self.view.export_graphic(path)
+            if self.comparison_view.isVisible():self.comparison_view.export_graphic(str(Path(path).with_name(Path(path).stem+"_B"+Path(path).suffix)))
+            Path(path).with_name(Path(path).stem+"_legend.txt").write_text(self.legend.text()+"\n",encoding="utf-8")
     def _populate(self):
         p=self.model.provenance;limits="<br>".join(self.model.limitations) or "None recorded"
         self.info.setText(f"<b>Source:</b> {self.model.reference.source}<br><b>Version:</b> {p.get('version','Unknown')}<br><b>Snapshot:</b> {self.model.reference.snapshot_id}<br><b>Taxonomy ID:</b> {self.model.reference.tax_id or 'Unknown'}<br><b>Summary:</b> {p.get('summary') or 'Unavailable'}<br><b>Structure:</b> {'Available' if self.model.kgml_path or self.model.relations or self.model.reactions else 'Unavailable'}<br><b>Official diagram:</b> {'Available' if self.model.image_path else 'Unavailable'}<br><b>License:</b> {p.get('license','Unknown')}<br><b>Limitations:</b> {limits}")
@@ -178,9 +197,11 @@ class PathwayExplorerPage(QWidget):
         super().__init__(parent);self.manager=database_manager;self.project=None;self.repository=None;self.repositories={};self._workers={};self._cards={};self._refs={};self._history=[];self._history_index=-1;self._restoring=False;self._requested_key=""
         layout=QVBoxLayout(self);bar=QHBoxLayout();self.back=QPushButton("Back");self.forward=QPushButton("Forward");self.query=QLineEdit();self.query.setPlaceholderText("Pathway identifier, name, category, gene or protein");self.source=QComboBox();self.source.addItem("All Sources","");self.source.addItem("KEGG","KEGG");self.source.addItem("Reactome","Reactome");self.organism=QComboBox();self.category=QLineEdit();self.category.setPlaceholderText("Category or parent pathway filter");self.exact=QComboBox();self.exact.addItem("Exact and partial matches",False);self.exact.addItem("Exact matches",True);self.search_button=QPushButton("Search");self.open_button=QPushButton("Open Selected Pathway")
         for widget in (self.back,self.forward,self.query,self.source,self.organism,self.category,self.exact,self.search_button,self.open_button):bar.addWidget(widget)
-        layout.addLayout(bar);self.status=QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
+        layout.addLayout(bar);overlay=QHBoxLayout();self.layer_type=QComboBox();self.layer_type.addItems(LAYER_TYPES);self.overlay_table=QComboBox();self.overlay_apply=QPushButton("Apply frozen overlay");self.overlay_clear=QPushButton("Clear overlays");self.overlay_context=QLabel("Select a frozen result table.");self.overlay_context.setWordWrap(True)
+        for widget in (QLabel("Overlay"),self.layer_type,self.overlay_table,self.overlay_apply,self.overlay_clear,self.overlay_context):overlay.addWidget(widget)
+        layout.addLayout(overlay);self.status=QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.results=QTableWidget();layout.addWidget(self.results,2);self.cards=QTabWidget();self.cards.setTabsClosable(True);layout.addWidget(self.cards,5)
-        self.search_button.clicked.connect(self.search);self.query.returnPressed.connect(self.search);self.open_button.clicked.connect(self._open_selected);self.results.cellDoubleClicked.connect(lambda *_:self._open_selected());self.cards.tabCloseRequested.connect(self._close_tab);self.cards.currentChanged.connect(lambda *_:self._persist());self.back.clicked.connect(lambda:self._move(-1));self.forward.clicked.connect(lambda:self._move(1));self._update_navigation()
+        self.search_button.clicked.connect(self.search);self.query.returnPressed.connect(self.search);self.open_button.clicked.connect(self._open_selected);self.results.cellDoubleClicked.connect(lambda *_:self._open_selected());self.cards.tabCloseRequested.connect(self._close_tab);self.cards.currentChanged.connect(lambda *_:self._persist());self.back.clicked.connect(lambda:self._move(-1));self.forward.clicked.connect(lambda:self._move(1));self.layer_type.currentTextChanged.connect(self._refresh_overlay_tables);self.overlay_apply.clicked.connect(self._apply_selected_overlay);self.overlay_clear.clicked.connect(self._clear_overlays);self._update_navigation()
     def set_project(self,project):
         self._restoring=True;self.project=project;self.repositories={"KEGG":KEGGPathwayRepository(self.manager)}
         if hasattr(self.manager,"reactome"):self.repositories["Reactome"]=ReactomePathwayRepository(self.manager)
@@ -189,7 +210,21 @@ class PathwayExplorerPage(QWidget):
         for value in sorted(catalog.organism_code.unique()) if not catalog.empty else []:self.organism.addItem(value,value)
         self.status.setText(self.repository.state);state=load_navigation_state(project);self._requested_key=str(state.get("selected_key",""));self._history=[PathwayRef(**item) for item in state.get("history",[])];self._history_index=min(int(state.get("history_index",len(self._history)-1)),len(self._history)-1)
         for item in state.get("open_tabs",[]):self.open_reference(PathwayRef(**item),record_history=False)
-        self._restoring=False;self.search();self._update_navigation()
+        self._restoring=False;self.search();self._refresh_overlay_tables();self._update_navigation()
+    def _refresh_overlay_tables(self):
+        self.overlay_table.clear()
+        if not self.project:return
+        for item in discover_frozen_tables(self.project,self.layer_type.currentText()):self.overlay_table.addItem(f"{item['run_id']} · {Path(item['path']).name}",item)
+        self.overlay_context.setText(f"Project: {self.project.name} · Experiment: {self.project.config.get('experiment',{}).get('name','Unknown')} · Dataset: {self.project.config.get('input',{}).get('dataset_name','Unknown')}")
+    def _apply_selected_overlay(self):
+        card=self.cards.currentWidget();item=self.overlay_table.currentData()
+        if not isinstance(card,PathwayCard) or not item:return
+        fields=suggested_fields(item["columns"],self.layer_type.currentText())
+        if not fields["identifier_column"]:self.status.setText("The selected table has no supported explicit identifier column; no correspondence was inferred.");return
+        frame=load_frozen_table(Path(item["path"]),self.project.root);source=OverlaySource(self.layer_type.currentText(),item["run_id"],item["project"],item["relative_path"],"explicit",context={"experiment":item["experiment"],"dataset":item["dataset"],"source_path":item["relative_path"]},**fields);layer=build_layer(card.model,frame,source);card.set_layers([*card.layers,layer][-2:]);self._persist()
+    def _clear_overlays(self):
+        card=self.cards.currentWidget()
+        if isinstance(card,PathwayCard):card.set_layers([]);self._persist()
     def search(self):
         if not self.repositories:return
         selected=self.source.currentData();repositories=([self.repositories[selected]] if selected in self.repositories else []) if selected else list(self.repositories.values());frames=[repository.search(self.query.text(),organism=self.organism.currentData() or "",category=self.category.text(),exact=bool(self.exact.currentData())) for repository in repositories];frame=pd.concat([item for item in frames if not item.empty],ignore_index=True,sort=False) if any(not item.empty for item in frames) else pd.DataFrame()
@@ -226,6 +261,13 @@ class PathwayExplorerPage(QWidget):
         index=self.cards.indexOf(old)
         if index<0:return
         card=PathwayCard(model,self.open_reference,self._open_protein);self.cards.removeTab(index);old.deleteLater();self.cards.insertTab(index,card,model.reference.pathway_id);self._cards[token]=card
+        settings=self.project.config.get("pathway_overlay_settings",{}).get(token,{}) if self.project else {}
+        restored=[]
+        for value in settings.get("sources",[]):
+            try:
+                source=OverlaySource(**value);restored.append(build_layer(model,load_frozen_table(Path(source.project)/source.table,Path(source.project)),source))
+            except (OSError,ValueError,TypeError):continue
+        card.opacity.setValue(int(settings.get("opacity",65)));card.mode.setCurrentIndex(int(settings.get("mode",0)));card.set_layers(restored)
         if token==self._requested_key:self.cards.setCurrentIndex(index)
         self._persist()
     def _failed(self,message,token):
@@ -259,4 +301,8 @@ class PathwayExplorerPage(QWidget):
     def _persist(self):
         if self.project and not self._restoring:
             current=self.cards.currentWidget();selected=next((key for key,value in self._cards.items() if value is current),"");save_navigation_state(self.project,self._refs.values(),selected,self._history,self._history_index)
+            settings=self.project.config.setdefault("pathway_overlay_settings",{})
+            for key,card in self._cards.items():
+                if isinstance(card,PathwayCard):settings[key]={"opacity":card.opacity.value(),"mode":card.mode.currentIndex(),"sources":[layer.context.get("source",{}) for layer in card.layers]}
+            self.project.save()
     def is_running(self):return any(worker.isRunning() for worker in self._workers.values())

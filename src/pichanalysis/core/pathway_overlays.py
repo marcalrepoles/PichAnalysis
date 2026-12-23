@@ -17,6 +17,16 @@ IDENTIFIER_COLUMNS = {
     "original": ("original_identifier", "original_id", "input_id", "feature_id"),
 }
 MISSING = "No information available"
+LAYER_TYPES = ("Presence/Absence","Differential Expression","Log2 Fold Change","Experiment Comparison","Mitochondrial Evidence","mtDNA Evidence","GSEA Leading Edge","Custom Protein Set")
+RUN_ROOTS = {
+    "Presence/Absence":"analyses/presence_absence/runs",
+    "Differential Expression":"analyses/Differential/Statistics/runs",
+    "Log2 Fold Change":"analyses/Differential/Statistics/runs",
+    "Experiment Comparison":"analyses/experiment_comparison/runs",
+    "Mitochondrial Evidence":"analyses/MitoCarta/runs",
+    "mtDNA Evidence":"analyses/mtDNA/runs",
+    "GSEA Leading Edge":"analyses/GSEA/runs",
+}
 
 
 @dataclass(frozen=True)
@@ -32,6 +42,35 @@ class OverlaySource:
     tested_column: str = ""
     imputed_column: str = ""
     context: dict[str, Any] | None = None
+
+
+def discover_frozen_tables(project, layer_type: str) -> list[dict[str,Any]]:
+    """List existing CSV artifacts only; choosing one never runs an analysis."""
+    relative=RUN_ROOTS.get(layer_type)
+    if not relative:return []
+    root=Path(project.root)/relative
+    results=[]
+    for run in sorted((item for item in root.iterdir() if item.is_dir()),reverse=True) if root.is_dir() else []:
+        for table in sorted(run.rglob("*.csv")):
+            try:columns=list(pd.read_csv(table,nrows=0).columns)
+            except (OSError,ValueError):continue
+            results.append({"run_id":run.name,"path":str(table),"relative_path":table.relative_to(project.root).as_posix(),"columns":columns,"project":str(project.root),"experiment":project.config.get("experiment",{}).get("name",project.name),"dataset":project.config.get("input",{}).get("dataset_name",project.name)})
+    return results
+
+
+def suggested_fields(columns: list[str], layer_type: str) -> dict[str,str]:
+    lowered={name.casefold():name for name in columns}
+    def first(names):return next((lowered[name.casefold()] for name in names if name.casefold() in lowered),"")
+    return {"identifier_column":first(("uniprot_accession","UniProt","comparison_entity","gene_id","original_identifier","source_row")),
+        "value_column":first(("log2FC","B_oriented_effect","effect","NES")) if layer_type in {"Log2 Fold Change","Differential Expression"} else "",
+        "classification_column":first(("classification","comparison_class","result_class","status","membership_role")),
+        "tested_column":first(("tested","A_tested","combined_tested")),"imputed_column":first(("imputed","is_imputed"))}
+
+
+def load_frozen_table(path: Path, project_root: Path) -> pd.DataFrame:
+    path=Path(path).resolve();root=Path(project_root).resolve()
+    if path!=root and root not in path.parents:raise ValueError("Frozen overlay table is outside the selected project.")
+    return pd.read_csv(path,dtype=str,keep_default_na=False)
 
 
 def _tokens(value: Any) -> tuple[str, ...]:
