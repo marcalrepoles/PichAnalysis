@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QPainter, QPdfWriter, QPen, QPixmap
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGraphicsEllipseItem, QGraphicsItem,
@@ -206,9 +206,11 @@ class StringNetworkViewer(QWidget):
         if path.suffix.lower()==".svg":
             generator=QSvgGenerator();generator.setFileName(str(path));generator.setSize(bounds.size().toSize());generator.setViewBox(bounds.toRect())
             painter=QPainter(generator);self.scene.render(painter,QRectF(generator.viewBox()),bounds);painter.end()
+        elif path.suffix.lower()==".pdf":
+            writer=QPdfWriter(str(path));painter=QPainter(writer);self.scene.render(painter,QRectF(writer.pageLayout().paintRectPixels(writer.resolution())),bounds);painter.end()
         else:
             pixmap=QPixmap(bounds.size().toSize());pixmap.fill(Qt.GlobalColor.white)
             painter=QPainter(pixmap);self.scene.render(painter,QRectF(pixmap.rect()),bounds);painter.end();pixmap.save(str(path),"PNG")
     def export_image_dialog(self):
-        path,_=QFileDialog.getSaveFileName(self,"Export network image","string_network.png","PNG (*.png);;SVG (*.svg)")
+        path,_=QFileDialog.getSaveFileName(self,"Export network image","string_network.png","PNG (*.png);;PDF (*.pdf);;SVG (*.svg)")
         if path:self.export_image(path)

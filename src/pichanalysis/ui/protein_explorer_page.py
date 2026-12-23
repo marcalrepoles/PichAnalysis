@@ -109,7 +109,7 @@ class AnnotationSection(QWidget):
 
 
 class EntityCard(QWidget):
-    def __init__(self, service: ProteinExplorerService, identity: BiologicalIdentity, annotation_service=None, opener=None, database_manager_opener=None, historical_opener=None, source_opener=None, parent=None):
+    def __init__(self, service: ProteinExplorerService, identity: BiologicalIdentity, annotation_service=None, opener=None, database_manager_opener=None, historical_opener=None, source_opener=None, network_opener=None, parent=None):
         super().__init__(parent)
         self.service, self.identity = service, identity
         layout = QVBoxLayout(self)
@@ -117,7 +117,7 @@ class EntityCard(QWidget):
                          f"{identity.organism or 'Organism unavailable'} ({identity.tax_id or 'Taxonomy ID unavailable'})</p>")
         layout.addWidget(heading)
         sections = QTabWidget()
-        sections.addTab(self._overview(), "Overview")
+        sections.addTab(self._overview(network_opener), "Overview")
         sections.addTab(self._experimental(), "Experimental Data")
         sections.addTab(self._historical(historical_opener,source_opener),"Historical Results")
         for name in ("Localization", "Biological Functions", "Pathways", "Domains", "Complexes",
@@ -137,7 +137,7 @@ class EntityCard(QWidget):
             opener(value("module"),value("run_id"),value("target") or self.identity.display_name,value("record_type"),value("source_row"))
         button.clicked.connect(open_result);return page
 
-    def _overview(self) -> QWidget:
+    def _overview(self,network_opener=None) -> QWidget:
         page, form = QWidget(), QFormLayout()
         page.setLayout(form)
         ids = self.identity.identifiers
@@ -160,6 +160,7 @@ class EntityCard(QWidget):
             ("Database snapshot", str(self.identity.context.get("snapshot") or "Unavailable")))
         for label, text in fields:
             item = QLabel(text); item.setWordWrap(True); form.addRow(label + ":", item)
+        button=QPushButton("Open in Network Explorer");button.setEnabled(bool(network_opener));button.clicked.connect(lambda:network_opener(self.identity) if network_opener else None);form.addRow(button)
         return page
 
     def _experimental(self) -> QWidget:
@@ -213,6 +214,7 @@ class ProteinExplorerPage(QWidget):
     database_manager_requested = Signal()
     historical_result_requested = Signal(str,str,str,str,str)
     source_result_requested = Signal(object)
+    network_requested = Signal(object)
 
     def __init__(self, database_manager=None, parent=None):
         super().__init__(parent)
@@ -298,7 +300,7 @@ class ProteinExplorerPage(QWidget):
             self._identities[identity.key] = identity
             self.cards.addTab(EntityCard(self.service, identity, self.annotation_service, self.open_identity,
                                          self.database_manager_requested.emit,self.historical_result_requested.emit,
-                                         self.source_result_requested.emit), identity.display_name)
+                                         self.source_result_requested.emit,self.network_requested.emit), identity.display_name)
             self.cards.setCurrentIndex(self.cards.count() - 1)
         if record_history:
             self._history = self._history[:self._history_index + 1]
