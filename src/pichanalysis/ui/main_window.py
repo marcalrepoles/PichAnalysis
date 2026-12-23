@@ -51,6 +51,7 @@ from .project_page import ProjectPage
 from .protein_explorer_page import ProteinExplorerPage
 from .pathway_explorer_page import PathwayExplorerPage
 from .interaction_network_page import InteractionNetworkPage
+from .scientific_results_page import ScientificResultsPage
 from .scripts_page import ScriptsPage
 
 
@@ -86,6 +87,7 @@ class MainWindow(QMainWindow):
         self.protein_explorer_page = ProteinExplorerPage(self.database_manager_page.manager)
         self.pathway_explorer_page = PathwayExplorerPage(self.database_manager_page.manager)
         self.interaction_network_page = InteractionNetworkPage(self.database_manager_page.manager)
+        self.scientific_results_page = ScientificResultsPage()
         self.analyses_page.proteomics_qc_page.runtime = self.runtime
         self.analyses_page.differential_analysis_page.runtime = self.runtime
         self.analyses_page.gsea_page.runtime = self.runtime
@@ -93,11 +95,11 @@ class MainWindow(QMainWindow):
         self.scripts_page.selection_changed.connect(self.statusBar().showMessage)
         self.statusBar().showMessage(self.scripts_page.selection_status.text())
         self.navigation = QListWidget()
-        self.navigation.addItems(["Project", "Data", "Analyses", "Database Manager", "Protein Explorer", "Pathway Explorer", "Network Explorer", "Reports", "Scripts / Logs"])
+        self.navigation.addItems(["Project", "Data", "Analyses", "Database Manager", "Protein Explorer", "Pathway Explorer", "Network Explorer", "Scientific Results", "Reports", "Scripts / Logs"])
         self.navigation.setFixedWidth(170)
         self.pages = QStackedWidget()
         for page in (self.project_page, self.data_page, self.analyses_page, self.database_manager_page,
-                     self.protein_explorer_page, self.pathway_explorer_page, self.interaction_network_page, self.report_page, self.scripts_page):
+                     self.protein_explorer_page, self.pathway_explorer_page, self.interaction_network_page, self.scientific_results_page, self.report_page, self.scripts_page):
             self.pages.addWidget(page)
         container = QWidget()
         layout = QHBoxLayout(container)
@@ -252,6 +254,7 @@ class MainWindow(QMainWindow):
         self.protein_explorer_page.set_project(project)
         self.pathway_explorer_page.set_project(project)
         self.interaction_network_page.set_project(project)
+        self.scientific_results_page.set_project(project)
         self.report_page.set_project(project)
         self.scripts_page.set_project_scripts(project.root / "scripts" / "runs")
         try:

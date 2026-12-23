@@ -6,6 +6,7 @@ import pandas as pd
 
 from PySide6.QtCore import Qt, QThread, Signal, QRectF, QPointF
 from PySide6.QtGui import QColor, QBrush, QPen, QPixmap, QPainterPath, QPolygonF, QPainter, QImage, QPdfWriter
+from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGraphicsItem,
     QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsPathItem, QGraphicsSimpleTextItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
     QAbstractItemView, QCheckBox, QFileDialog, QLabel, QLineEdit, QPushButton, QSlider, QSplitter, QTabWidget, QTableWidget,
@@ -100,11 +101,14 @@ class PathwayGraphicsView(QGraphicsView):
                 color=self._state_color(state,layer);color.setAlphaF(max(0,min(1,float(opacity))));segment.setBrush(QBrush(color));segment.setPen(QPen(Qt.PenStyle.NoPen));segment.setToolTip(f"{layer.layer_type}: {state.get('status')}\n{state.get('classification','')}");self._overlay_items.append(segment)
     def export_graphic(self,path):
         path=str(path);rect=self._scene.sceneRect();suffix=Path(path).suffix.lower()
-        if suffix==".pdf":device=QPdfWriter(path)
+        if suffix==".svg":
+            if self._model.image_path and not self._model.provenance.get("interactive_resources"):raise ValueError("SVG is unavailable because this pathway uses a raster source image.")
+            generator=QSvgGenerator();generator.setFileName(path);generator.setSize(rect.size().toSize());generator.setViewBox(rect.toRect());device=generator
+        elif suffix==".pdf":device=QPdfWriter(path)
         else:
             image=QImage(max(1,int(rect.width()*2)),max(1,int(rect.height()*2)),QImage.Format.Format_ARGB32);image.fill(Qt.GlobalColor.white);device=image
         painter=QPainter(device);self._scene.render(painter);painter.end()
-        if suffix!=".pdf":device.save(path)
+        if suffix not in {".pdf",".svg"}:device.save(path)
 
 
 class PathwayCard(QWidget):
@@ -141,7 +145,8 @@ class PathwayCard(QWidget):
             self.comparison_view.show_model(self.model);self.view.apply_layers(self.layers[:1],self.opacity.value()/100,self.overlay_enabled.isChecked());self.comparison_view.apply_layers(self.layers[1:2],self.opacity.value()/100,self.overlay_enabled.isChecked())
         else:self.view.apply_layers(self.layers,self.opacity.value()/100,self.overlay_enabled.isChecked())
     def _export_overlay(self):
-        path,_=QFileDialog.getSaveFileName(self,"Export pathway overlay","","PNG image (*.png);;PDF document (*.pdf)")
+        vector=";;SVG vector image (*.svg)" if not self.model.image_path or self.model.provenance.get("interactive_resources") else ""
+        path,_=QFileDialog.getSaveFileName(self,"Export pathway overlay","","PNG image (*.png);;PDF document (*.pdf)"+vector)
         if path:
             self.view.export_graphic(path)
             if self.comparison_view.isVisible():self.comparison_view.export_graphic(str(Path(path).with_name(Path(path).stem+"_B"+Path(path).suffix)))
