@@ -1,0 +1,113 @@
+"""Conservative overlays of frozen experimental results on pathway entities."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from .pathway_explorer import ExperimentalLayer, PathwayModel
+
+IDENTIFIER_COLUMNS = {
+    "uniprot": ("uniprot_accession", "UniProt", "canonical_uniprot"),
+    "gene_symbol": ("gene_symbol", "Gene_symbol"),
+    "ncbi_gene": ("ncbi_gene_id", "NCBI_Gene_ID"),
+    "original": ("original_identifier", "original_id", "input_id", "feature_id"),
+}
+MISSING = "No information available"
+
+
+@dataclass(frozen=True)
+class OverlaySource:
+    layer_type: str
+    run_id: str
+    project: str
+    table: str
+    identifier_type: str
+    identifier_column: str
+    value_column: str = ""
+    classification_column: str = ""
+    tested_column: str = ""
+    imputed_column: str = ""
+    context: dict[str, Any] | None = None
+
+
+def _tokens(value: Any) -> tuple[str, ...]:
+    if value is None or pd.isna(value): return ()
+    return tuple(dict.fromkeys(part.strip().upper() for part in str(value).replace("|", ";").replace(",", ";").split(";") if part.strip()))
+
+
+def entity_identifiers(entity) -> set[str]:
+    values={entity.original_identifier,*entity.mapped_identifiers}
+    for name in ("uniprot_accession","reference_identifier","gene_symbol","ncbi_gene_id","isoform"):
+        values.update(_tokens(entity.attributes.get(name,"")))
+    expanded=set()
+    for value in values:
+        text=str(value).strip().upper()
+        if text:
+            expanded.add(text);expanded.add(text.split(":",1)[-1])
+    return expanded
+
+
+def _truth(value: Any) -> bool:
+    return str(value).strip().casefold() in {"true","1","yes","y"}
+
+
+def build_layer(model: PathwayModel, frame: pd.DataFrame, source: OverlaySource) -> ExperimentalLayer:
+    """Match frozen rows without collapsing ambiguities or multi-entity graphics."""
+    if source.identifier_column not in frame:
+        raise ValueError(f"Frozen result table has no identifier column: {source.identifier_column}")
+    index: dict[str,list[dict[str,Any]]]={}
+    for number,record in enumerate(frame.fillna("").to_dict("records"),1):
+        frozen=dict(record);frozen["_source_row_number"]=number
+        for identifier in _tokens(record.get(source.identifier_column)):index.setdefault(identifier,[]).append(frozen)
+    states={};numeric=[]
+    for entity in model.entities:
+        matches=[]
+        for identifier in entity_identifiers(entity):matches.extend(index.get(identifier,[]))
+        unique={item["_source_row_number"]:item for item in matches};matches=list(unique.values())
+        state={"status":MISSING,"records":matches,"ambiguous":len(matches)>1 or "ambiguous" in entity.entity_type.casefold(),"value":None,"classification":""}
+        if matches:
+            tested=source.tested_column and all(not _truth(item.get(source.tested_column)) for item in matches)
+            imputed=source.imputed_column and all(_truth(item.get(source.imputed_column)) for item in matches)
+            classifications=tuple(dict.fromkeys(str(item.get(source.classification_column,"")).strip() for item in matches if str(item.get(source.classification_column,"")).strip()))
+            values=[pd.to_numeric(item.get(source.value_column),errors="coerce") for item in matches] if source.value_column else []
+            valid=[float(value) for value in values if pd.notna(value)]
+            if tested:state["status"]="Not tested"
+            elif imputed and source.layer_type.casefold() in {"presence/absence","presence"}:state["status"]="Imputed values are not detection evidence"
+            elif len(matches)>1 and (len(set(valid))>1 or len(classifications)>1):state["status"]="Mixed individual results"
+            else:state["status"]="Result available"
+            state["classification"]="; ".join(classifications)
+            if len(valid)==1:state["value"]=valid[0];numeric.append(valid[0])
+        states[entity.entity_id]=state
+    limit=max((abs(value) for value in numeric),default=0.0)
+    legend={"kind":"diverging" if source.layer_type.casefold() in {"log2 fold change","log2fc"} else "categorical","center":0 if source.layer_type.casefold() in {"log2 fold change","log2fc"} else None,"limit":limit or None,"missing":MISSING,"note":"No-information states are never encoded as zero."}
+    context={"source":asdict(source),"frozen_results":True,**(source.context or {})}
+    return ExperimentalLayer(source.layer_type,context,states,legend,"segments")
+
+
+def graphic_states(model: PathwayModel, layer: ExperimentalLayer, graphic_id: str) -> list[dict[str,Any]]:
+    graphic=next((item for item in model.graphics if item.graphic_id==graphic_id),None)
+    if not graphic:return []
+    return [{"entity_id":entity_id,**layer.entity_states.get(entity_id,{"status":MISSING,"records":[]})} for entity_id in graphic.entity_ids]
+
+
+def comparison_context(first: ExperimentalLayer, second: ExperimentalLayer) -> dict[str,Any]:
+    keys=("methodology","contrast","orientation","scale","statistical_criteria")
+    differences={key:(first.context.get(key),second.context.get(key)) for key in keys if first.context.get(key)!=second.context.get(key)}
+    return {"mode_options":["split-node","side-by-side"],"differences":differences,"warning":"Different significance states are not evidence of a statistically demonstrated difference between experiments."}
+
+
+def export_overlay(model: PathwayModel, layers: list[ExperimentalLayer], destination: Path, visual: dict[str,Any]|None=None) -> Path:
+    destination=Path(destination);destination.mkdir(parents=True,exist_ok=False)
+    rows=[]
+    for layer_index,layer in enumerate(layers):
+        for entity in model.entities:
+            state=layer.entity_states.get(entity.entity_id,{"status":MISSING,"records":[]})
+            rows.append({"layer":layer_index+1,"layer_type":layer.layer_type,"entity_id":entity.entity_id,"original_identifier":entity.original_identifier,"entity_type":entity.entity_type,"resolution_state":entity.resolution_state,"status":state.get("status",MISSING),"classification":state.get("classification",""),"value":state.get("value"),"record_count":len(state.get("records",[]))})
+    pd.DataFrame(rows).to_csv(destination/"overlay_components.csv",index=False)
+    payload={"pathway":asdict(model.reference),"pathway_provenance":model.provenance,"layers":[{"layer_type":item.layer_type,"context":item.context,"legend":item.legend,"display_mode":item.display_mode} for item in layers],"visual_parameters":visual or {},"limitations":[*model.limitations,"Results were associated without averaging multi-entity elements or inferring complex assembly, activity or metabolic flux."],"redistribution_note":"KEGG resources are not included in this export; applicable KEGG terms remain in force."}
+    (destination/"overlay_provenance.json").write_text(json.dumps(payload,indent=2,default=str)+"\n",encoding="utf-8")
+    return destination

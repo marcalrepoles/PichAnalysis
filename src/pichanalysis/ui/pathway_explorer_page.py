@@ -1,13 +1,14 @@
 """Project-scoped, local-only multi-source Pathway Explorer."""
 from __future__ import annotations
+from pathlib import Path
 
 import pandas as pd
 
 from PySide6.QtCore import Qt, QThread, Signal, QRectF, QPointF
-from PySide6.QtGui import QColor, QBrush, QPen, QPixmap, QPainterPath, QPolygonF
+from PySide6.QtGui import QColor, QBrush, QPen, QPixmap, QPainterPath, QPolygonF, QPainter, QImage, QPdfWriter
 from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGraphicsItem,
     QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsPathItem, QGraphicsSimpleTextItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
-    QAbstractItemView, QLabel, QLineEdit, QPushButton, QSplitter, QTabWidget, QTableWidget,
+    QAbstractItemView, QCheckBox, QFileDialog, QLabel, QLineEdit, QPushButton, QSlider, QSplitter, QTabWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.pathway_explorer import (KEGGPathwayRepository, ReactomePathwayRepository, PathwayModel, PathwayRef,
@@ -28,7 +29,7 @@ class PathwayGraphicsView(QGraphicsView):
     element_selected = Signal(str)
     def __init__(self):
         super().__init__();self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag);self.setRenderHints(self.renderHints())
-        self._scene=QGraphicsScene(self);self.setScene(self._scene);self._rectangles={};self._model=None
+        self._scene=QGraphicsScene(self);self.setScene(self._scene);self._rectangles={};self._model=None;self._overlay_items=[]
     def show_model(self,model:PathwayModel):
         self._scene.clear();self._rectangles={};self._model=model
         native=model.reference.source=="Reactome" and bool(model.provenance.get("interactive_resources"))
@@ -65,6 +66,43 @@ class PathwayGraphicsView(QGraphicsView):
     def fit(self):
         if not self._scene.sceneRect().isEmpty():self.fitInView(self._scene.sceneRect(),Qt.AspectRatioMode.KeepAspectRatio)
     def reset_view(self):self.resetTransform()
+    def clear_overlay(self):
+        for item in self._overlay_items:self._scene.removeItem(item)
+        self._overlay_items=[]
+    @staticmethod
+    def _state_color(state,layer):
+        status=str(state.get("status","")).casefold();classification=str(state.get("classification","")).casefold()
+        if "no information" in status:return QColor("#B8B8B8")
+        if "not tested" in status:return QColor("#FFFFFF")
+        if "mixed" in status:return QColor("#F59E0B")
+        if layer.legend.get("kind")=="diverging" and state.get("value") is not None:
+            limit=float(layer.legend.get("limit") or 1);ratio=max(-1,min(1,float(state["value"])/limit))
+            return QColor.fromRgbF(1,1-ratio,1-ratio) if ratio>=0 else QColor.fromRgbF(1+ratio,1+ratio,1)
+        if any(word in classification for word in ("absent","not detected")):return QColor("#D1D5DB")
+        if any(word in classification for word in ("increase","up","first","exclusive")):return QColor("#DC2626")
+        if any(word in classification for word in ("decrease","down","second")):return QColor("#2563EB")
+        return QColor("#16A34A")
+    def apply_layers(self,layers,opacity=.65,enabled=True):
+        self.clear_overlay()
+        if not enabled:return
+        for graphic in self._model.graphics:
+            base=self._rectangles.get(graphic.graphic_id)
+            if not base or not graphic.entity_ids:continue
+            states=[]
+            for layer in layers:
+                states.extend((layer,state) for entity_id in graphic.entity_ids if (state:=layer.entity_states.get(entity_id)) and state.get("status")!="No information available")
+            if not states:continue
+            rect=base.boundingRect();count=len(states)
+            for index,(layer,state) in enumerate(states):
+                segment=QGraphicsRectItem(rect.left()+rect.width()*index/count,rect.top(),rect.width()/count,rect.height(),base)
+                color=self._state_color(state,layer);color.setAlphaF(max(0,min(1,float(opacity))));segment.setBrush(QBrush(color));segment.setPen(QPen(Qt.PenStyle.NoPen));segment.setToolTip(f"{layer.layer_type}: {state.get('status')}\n{state.get('classification','')}");self._overlay_items.append(segment)
+    def export_graphic(self,path):
+        path=str(path);rect=self._scene.sceneRect();suffix=Path(path).suffix.lower()
+        if suffix==".pdf":device=QPdfWriter(path)
+        else:
+            image=QImage(max(1,int(rect.width()*2)),max(1,int(rect.height()*2)),QImage.Format.Format_ARGB32);image.fill(Qt.GlobalColor.white);device=image
+        painter=QPainter(device);self._scene.render(painter);painter.end()
+        if suffix!=".pdf":device.save(path)
 
 
 class PathwayCard(QWidget):
@@ -72,8 +110,8 @@ class PathwayCard(QWidget):
         super().__init__(parent);self.model=model
         layout=QVBoxLayout(self);heading=QLabel(f"<h2>{model.title}</h2><p>{model.reference.pathway_id} · {model.reference.organism_code or 'Reference map'} · snapshot {model.reference.snapshot_id}</p>")
         heading.setWordWrap(True);layout.addWidget(heading)
-        controls=QHBoxLayout();self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.fit=QPushButton("Fit to View");self.reset=QPushButton("Reset View")
-        for button in (self.zoom_in,self.zoom_out,self.fit,self.reset):controls.addWidget(button)
+        controls=QHBoxLayout();self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.fit=QPushButton("Fit to View");self.reset=QPushButton("Reset View");self.overlay_enabled=QCheckBox("Experimental overlay");self.overlay_enabled.setChecked(True);self.opacity=QSlider(Qt.Orientation.Horizontal);self.opacity.setRange(10,100);self.opacity.setValue(65);self.export_overlay_button=QPushButton("Export overlay…")
+        for button in (self.zoom_in,self.zoom_out,self.fit,self.reset,self.overlay_enabled,self.opacity,self.export_overlay_button):controls.addWidget(button)
         controls.addStretch();layout.addLayout(controls)
         splitter=QSplitter();self.view=PathwayGraphicsView();splitter.addWidget(self.view)
         panels=QTabWidget();self.info=QLabel();self.info.setWordWrap(True);self.component_page=QWidget();component_layout=QVBoxLayout(self.component_page);self.component_filter=QLineEdit();self.component_filter.setPlaceholderText("Filter documented components");self.open_protein=QPushButton("Open selected protein in Protein Explorer");self.components=QTableWidget();self.components.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection);component_layout.addWidget(self.component_filter);component_layout.addWidget(self.open_protein);component_layout.addWidget(self.components);self.details=QLabel("Select a component or graphical element.");self.details.setWordWrap(True);self.relations=QTableWidget();self.reactions=QTableWidget();self.hierarchy=QTableWidget()
@@ -83,6 +121,12 @@ class PathwayCard(QWidget):
         if pathway_opener:self.hierarchy.cellDoubleClicked.connect(lambda row,_:pathway_opener(PathwayRef(model.reference.source,self.hierarchy.item(row,1).text(),model.reference.organism_code,model.reference.tax_id,model.reference.snapshot_id,model.reference.project_context,model.reference.experimental_context)))
         if protein_opener:self.open_protein.clicked.connect(lambda:protein_opener(self.model,self.components.item(self.components.currentRow(),0).data(Qt.ItemDataRole.UserRole)) if self.components.currentRow()>=0 else None)
         else:self.open_protein.setEnabled(False)
+        self.layers=[];self.overlay_enabled.toggled.connect(self._apply_layers);self.opacity.valueChanged.connect(self._apply_layers);self.export_overlay_button.clicked.connect(self._export_overlay)
+    def set_layers(self,layers):self.layers=list(layers);self._apply_layers()
+    def _apply_layers(self):self.view.apply_layers(self.layers,self.opacity.value()/100,self.overlay_enabled.isChecked())
+    def _export_overlay(self):
+        path,_=QFileDialog.getSaveFileName(self,"Export pathway overlay","","PNG image (*.png);;PDF document (*.pdf)")
+        if path:self.view.export_graphic(path)
     def _populate(self):
         p=self.model.provenance;limits="<br>".join(self.model.limitations) or "None recorded"
         self.info.setText(f"<b>Source:</b> {self.model.reference.source}<br><b>Version:</b> {p.get('version','Unknown')}<br><b>Snapshot:</b> {self.model.reference.snapshot_id}<br><b>Taxonomy ID:</b> {self.model.reference.tax_id or 'Unknown'}<br><b>Summary:</b> {p.get('summary') or 'Unavailable'}<br><b>Structure:</b> {'Available' if self.model.kgml_path or self.model.relations or self.model.reactions else 'Unavailable'}<br><b>Official diagram:</b> {'Available' if self.model.image_path else 'Unavailable'}<br><b>License:</b> {p.get('license','Unknown')}<br><b>Limitations:</b> {limits}")
