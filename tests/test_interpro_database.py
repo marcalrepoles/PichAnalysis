@@ -87,3 +87,34 @@ def test_provider_retry_404_and_pagination(monkeypatch):
     assert status==200 and payload["count"]==0 and len(attempts)==2
     def missing(request,timeout):raise urllib.error.HTTPError(request.full_url,404,"missing",{},None)
     payload,status,_=InterProProvider(opener=missing).fetch("https://example.invalid");assert status==404 and payload["results"]==[]
+
+def test_provider_retries_request_timeout(monkeypatch):
+    attempts=[]
+    class Response:
+        status=200
+        def __enter__(self):return self
+        def __exit__(self,*_args):pass
+        def read(self):return b'{"count":0,"next":null,"results":[]}'
+    def opener(request,timeout):
+        attempts.append(request.full_url)
+        if len(attempts)==1:raise urllib.error.HTTPError(request.full_url,408,"timeout",{},None)
+        return Response()
+    monkeypatch.setattr("time.sleep",lambda *_:None)
+    payload,status,_=InterProProvider(retries=1,opener=opener).fetch("https://example.invalid")
+    assert status==200 and payload["results"]==[] and len(attempts)==2
+
+def test_incomplete_set_records_state_and_resume_uses_completed_cache(tmp_path):
+    provider=FakeProvider(fail="BAD");database=ready_database(tmp_path,provider);project=tmp_path/"project"
+    with pytest.raises(RuntimeError,match="planned HTTP error"):
+        database.build_annotation_set(project,["P1","BAD","EMPTY"],annotation_set_id="resume")
+    manifest=database.incomplete_annotation_sets(project)[0]
+    assert manifest["completed_accessions"]==["P1"]
+    assert manifest["failed_accessions"]==["BAD"]
+    assert manifest["pending_accessions"]==["EMPTY"]
+    calls_before=provider.calls.count(("P1","interpro")),provider.calls.count(("P1","pfam"))
+    provider.fail=None
+    root=database.resume_annotation_set(project,"resume")
+    assert root.name=="resume" and database.validate_annotation_set(project,"resume")
+    assert (provider.calls.count(("P1","interpro")),provider.calls.count(("P1","pfam")))==calls_before
+    statuses=database.load_annotation_set(project,"resume").proteins.set_index("requested_accession").annotation_status
+    assert statuses["BAD"]=="annotated" and statuses["EMPTY"]=="no_matches"

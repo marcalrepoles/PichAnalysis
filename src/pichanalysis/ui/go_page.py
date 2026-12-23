@@ -21,19 +21,22 @@ class GOPage(QWidget):
     def __init__(self) -> None:
         super().__init__(); self.project:Project|None=None; self.outputs:GOOutputs|None=None
         self.target=QComboBox(); self.background=QComboBox(); self.manual_rows=QLineEdit(); self.manual_rows.setPlaceholderText("Row numbers separated by commas")
-        self.ontology=QComboBox(); self.ontology.addItem("All — BP, MF, and CC",["BP","MF","CC"])
-        for value,label in (("BP","BP — Biological Process"),("MF","MF — Molecular Function"),("CC","CC — Cellular Component")): self.ontology.addItem(label,[value])
+        self.ontology_checks={value:QCheckBox(value) for value in ("BP","MF","CC")}
+        ontology_row=QWidget(); ontology_layout=QHBoxLayout(ontology_row); ontology_layout.setContentsMargins(0,0,0,0)
+        for value,title in (("BP","Biological Process"),("MF","Molecular Function"),("CC","Cellular Component")):
+            checkbox=self.ontology_checks[value]; checkbox.setChecked(True); checkbox.setToolTip(title); ontology_layout.addWidget(checkbox)
+        ontology_layout.addStretch()
         self.evidence=QComboBox(); self.evidence.addItem("All evidence","all"); self.evidence.addItem("Exclude IEA","exclude_iea"); self.evidence.addItem("Experimental evidence only","experimental")
         self.fdr=QDoubleSpinBox(); self.fdr.setRange(.000001,1); self.fdr.setValue(.05); self.fdr.setDecimals(4)
         self.pvalue=QDoubleSpinBox(); self.pvalue.setRange(.000001,1); self.pvalue.setValue(1); self.pvalue.setDecimals(4)
         self.min_count=QSpinBox(); self.min_count.setRange(1,100000); self.min_count.setValue(3)
         self.top_n=QSpinBox(); self.top_n.setRange(1,200); self.top_n.setValue(20)
         self.simplify=QCheckBox("Simplify redundant terms (preserve originals)"); self.simplify_cutoff=QDoubleSpinBox(); self.simplify_cutoff.setRange(.1,1); self.simplify_cutoff.setValue(.7)
-        form=QFormLayout(); form.addRow("1. Analyzed set",self.target); form.addRow("Manual selection",self.manual_rows); form.addRow("2. Background",self.background); form.addRow("3. Ontology",self.ontology); form.addRow("4. Evidence",self.evidence)
+        form=QFormLayout(); form.addRow("Analyzed set",self.target); form.addRow("Manual selection",self.manual_rows); form.addRow("Background",self.background); form.addRow("Ontologies",ontology_row); form.addRow("Evidence",self.evidence)
         advanced=QGroupBox("5. Advanced enrichment options"); advanced.setCheckable(True); advanced.setChecked(False); advanced_layout=QFormLayout(advanced)
         advanced_layout.addRow("FDR cutoff",self.fdr); advanced_layout.addRow("p-value cutoff",self.pvalue); advanced_layout.addRow("Minimum gene count",self.min_count); advanced_layout.addRow("Top N",self.top_n); advanced_layout.addRow(self.simplify); advanced_layout.addRow("Similarity cutoff",self.simplify_cutoff)
         self.explanation=QLabel("Frequency shows how many proteins have each annotation. Enrichment tests whether an annotation occurs more often than expected relative to the background. FDR reduces false positives across multiple tests."); self.explanation.setWordWrap(True)
-        self.readiness=QLabel("Open a project."); self.run_button=QPushButton("6. Run GO"); self.run_button.setEnabled(False); self.progress=QProgressBar(); self.progress.setRange(0,0); self.progress.hide()
+        self.readiness=QLabel("Open a project."); self.run_button=QPushButton("Run GO analysis"); self.run_button.setEnabled(False); self.progress=QProgressBar(); self.progress.setRange(0,0); self.progress.hide()
         config=QWidget(); config_layout=QVBoxLayout(config); config_layout.addLayout(form); config_layout.addWidget(advanced); config_layout.addWidget(self.explanation); config_layout.addWidget(self.readiness); config_layout.addWidget(self.run_button); config_layout.addWidget(self.progress)
         self.source=QLabel("GO source for this run: —"); self.summary=QLabel("No results available."); self.summary.setWordWrap(True)
         self.table_picker=QComboBox(); self.table=QTableWidget(); self.detail=QPlainTextEdit(); self.detail.setReadOnly(True)
@@ -62,7 +65,9 @@ class GOPage(QWidget):
         rows=[]
         try: rows=[int(x.strip()) for x in self.manual_rows.text().split(",") if x.strip()]
         except ValueError: self.readiness.setText("Manual selection must contain row numbers."); return
-        self.run_requested.emit({"target_selection":self.target.currentData(),"background_selection":self.background.currentData(),"manual_rows":rows,"ontologies":self.ontology.currentData(),"evidence_filter":self.evidence.currentData(),"fdr_cutoff":self.fdr.value(),"p_cutoff":self.pvalue.value(),"min_count":self.min_count.value(),"top_n":self.top_n.value(),"simplify":self.simplify.isChecked(),"simplify_cutoff":self.simplify_cutoff.value()})
+        ontologies=[value for value,checkbox in self.ontology_checks.items() if checkbox.isChecked()]
+        if not ontologies:self.readiness.setText("Select at least one ontology: BP, MF, or CC.");return
+        self.run_requested.emit({"target_selection":self.target.currentData(),"background_selection":self.background.currentData(),"manual_rows":rows,"ontologies":ontologies,"evidence_filter":self.evidence.currentData(),"fdr_cutoff":self.fdr.value(),"p_cutoff":self.pvalue.value(),"min_count":self.min_count.value(),"top_n":self.top_n.value(),"simplify":self.simplify.isChecked(),"simplify_cutoff":self.simplify_cutoff.value()})
 
     def set_running(self,running:bool)->None:self.progress.setVisible(running);self.run_button.setEnabled(not running)
 

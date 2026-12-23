@@ -28,9 +28,22 @@ class InterProPfamAnalysisWorker(QThread):
 
 class AnnotationSetBuildWorker(QThread):
     progress=Signal(dict);succeeded=Signal(str);failed=Signal(str);canceled=Signal(str)
-    def __init__(self,database,project_path,accessions):super().__init__();import threading;self.database=database;self.project_path=project_path;self.accessions=tuple(accessions);self._cancel=threading.Event()
+    def __init__(self,database,project_path,accessions,*,resume_id=None):
+        super().__init__()
+        import threading
+        self.database=database
+        self.project_path=project_path
+        self.accessions=tuple(accessions)
+        self.resume_id=resume_id
+        self._cancel=threading.Event()
     def run(self):
-        try:self.succeeded.emit(str(self.database.build_annotation_set(self.project_path,self.accessions,progress=self.progress.emit,cancel_requested=self._cancel.is_set)))
+        try:
+            options=dict(progress=self.progress.emit,cancel_requested=self._cancel.is_set)
+            if self.resume_id:
+                path=self.database.resume_annotation_set(self.project_path,self.resume_id,**options)
+            else:
+                path=self.database.build_annotation_set(self.project_path,self.accessions,**options)
+            self.succeeded.emit(str(path))
         except InterProCancelled as error:self.canceled.emit(str(error))
         except Exception as error:self.failed.emit(str(error))
     def cancel(self):self._cancel.set()
@@ -45,7 +58,7 @@ class InterProPfamPage(QWidget):
         self.target=QComboBox();self.background=QComboBox();self.background_help=QLabel("Background represents the proteins that could have been observed in this experiment.");self.manual=QListWidget();self.manual.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection);self.presence_help=QLabel()
         defaults=InterProPfamParameters();self.advanced=QGroupBox("Advanced options");self.advanced.setCheckable(True);self.advanced.setChecked(False);self.fdr=QDoubleSpinBox();self.fdr.setRange(.0001,1);self.fdr.setDecimals(4);self.fdr.setValue(defaults.fdr_cutoff);self.minimum=QSpinBox();self.minimum.setRange(1,100000);self.minimum.setValue(defaults.minimum_overlap);self.top_n=QSpinBox();self.top_n.setRange(1,1000);self.top_n.setValue(defaults.top_n);advanced=QFormLayout(self.advanced);advanced.addRow("FDR threshold",self.fdr);advanced.addRow("Minimum overlap",self.minimum);advanced.addRow("Top N features in plots",self.top_n);self.advanced.toggled.connect(self._toggle_advanced);self._toggle_advanced(False)
         help_text=QLabel("Frequency: Shows how many proteins in the selected target contain each annotation.\nEnrichment: Tests whether an annotation is more frequent in the selected target than in the remaining experimental background.\nLocations: A protein may contain the same domain more than once. Repeated locations do not increase membership counts.\nArchitecture: Shows the ordered arrangement of structural annotations along each protein.");help_text.setWordWrap(True)
-        self.readiness=QLabel();self.readiness.setWordWrap(True);self.run_button=QPushButton("5. Run InterPro/Pfam analysis");self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide();self.running_text=QLabel()
+        self.readiness=QLabel();self.readiness.setWordWrap(True);self.run_button=QPushButton("Run InterPro/Pfam analysis");self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide();self.running_text=QLabel()
         config=QWidget();layout=QVBoxLayout(config);layout.addWidget(QLabel("1. Annotation data"));layout.addWidget(self.metadata);layout.addWidget(self.open_database);layout.addWidget(self.annotation_set);layout.addWidget(self.set_status);row=QHBoxLayout();[row.addWidget(x) for x in (self.build_set,self.cancel_build,self.open_set)];layout.addLayout(row);layout.addWidget(self.build_progress);layout.addWidget(self.build_text);form=QFormLayout();form.addRow("2. Target set",self.target);form.addRow("Manual selection",self.manual);form.addRow("3. Background",self.background);layout.addLayout(form);layout.addWidget(self.presence_help);layout.addWidget(self.background_help);layout.addWidget(QLabel("4. Analysis settings"));layout.addWidget(self.advanced);layout.addWidget(help_text);layout.addWidget(self.readiness);layout.addWidget(self.run_button);layout.addWidget(self.progress);layout.addWidget(self.running_text)
         self.summary=QTableWidget();self.coverage=QTableWidget();self.interpro_frequency=QTableWidget();self.interpro_type=QComboBox();self.interpro_enrichment=QTableWidget();self.interpro_enrichment_filter=QComboBox();self.interpro_enrichment_filter.addItems(["All tested","Significant only"]);self.interpro_excluded=QTableWidget();self.no_interpro=QLabel("No InterPro entries met the selected FDR threshold.")
         self.pfam_frequency=QTableWidget();self.pfam_enrichment=QTableWidget();self.pfam_enrichment_filter=QComboBox();self.pfam_enrichment_filter.addItems(["All tested","Significant only"]);self.pfam_excluded=QTableWidget();self.no_pfam=QLabel("No Pfam entries met the selected FDR threshold.")
@@ -60,6 +73,11 @@ class InterProPfamPage(QWidget):
         for widget,name in ((config,"Configuration"),(self.summary,"Summary"),(self.coverage,"Annotation coverage"),(ip_tabs,"InterPro"),(pf_tabs,"Pfam"),(proteins_page,"Proteins"),(feature_page,"Feature navigation"),(architecture_page,"Architecture"),(repeated_page,"Repeated features"),(self.mapping,"Mapping"),(self.unmapped,"Unmapped"),(self.ambiguous,"Ambiguous"),(graphs,"Graphs"),(history_page,"History")):self.tabs.addTab(widget,name)
         self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.open_results=QPushButton("Open InterPro/Pfam results folder");actions=QHBoxLayout();[actions.addWidget(x) for x in (self.export_table,self.export_workbook,self.export_graph,self.open_results)];outer=QVBoxLayout(self);outer.addWidget(QLabel("InterPro / Pfam"));outer.addWidget(self.tabs,1);outer.addLayout(actions)
         self.open_database.clicked.connect(self.open_database_requested);self.build_set.clicked.connect(self._build_annotation_set);self.cancel_build.clicked.connect(self._cancel_build);self.open_set.clicked.connect(self._open_set_folder);self.run_button.clicked.connect(lambda:self.run_requested.emit(self.parameters()));self.annotation_set.currentIndexChanged.connect(self.refresh_readiness);self.target.currentIndexChanged.connect(self._selection_changed);self.background.currentIndexChanged.connect(self.refresh_readiness);self.interpro_type.currentIndexChanged.connect(self._show_interpro_frequency);self.interpro_enrichment_filter.currentIndexChanged.connect(self._show_interpro_enrichment);self.pfam_enrichment_filter.currentIndexChanged.connect(self._show_pfam_enrichment);self.protein.currentIndexChanged.connect(self._show_protein);self.interpro_feature.currentIndexChanged.connect(self._show_feature);self.pfam_feature.currentIndexChanged.connect(self._show_feature);self.graph_choice.currentIndexChanged.connect(self._show_graph);self.history.currentIndexChanged.connect(self._load_history);self.export_table.clicked.connect(self._export_current);self.export_workbook.clicked.connect(self._export_workbook);self.export_graph.clicked.connect(self._export_graph);self.open_results.clicked.connect(self._open_results)
+        self.resume_set=QPushButton("Resume incomplete annotation set")
+        self.resume_set.clicked.connect(self._resume_build)
+        layout.insertWidget(layout.indexOf(self.build_progress),self.resume_set,0,Qt.AlignmentFlag.AlignLeft)
+        self.build_progress.setMinimumHeight(22)
+        self.build_text.setWordWrap(True)
     @staticmethod
     def _page(*widgets):page=QWidget();layout=QVBoxLayout(page);[layout.addWidget(x) for x in widgets];return page
     def _toggle_advanced(self,value):
@@ -97,8 +115,47 @@ class InterProPfamPage(QWidget):
         if not self.project:return
         accessions=interpro_pfam_experiment_accessions(self.project);answer=QMessageBox.question(self,"Build annotation set",f"Proteins to annotate: {len(accessions)}\n\nBuild a new immutable annotation set using the official InterPro service?")
         if answer!=QMessageBox.StandardButton.Yes:return
-        self.build_worker=AnnotationSetBuildWorker(self.manager.interpro,self.project.root,accessions);self.build_worker.progress.connect(self._build_progress);self.build_worker.succeeded.connect(self._build_finished);self.build_worker.failed.connect(self._build_failed);self.build_worker.canceled.connect(self._build_canceled);self.build_worker.finished.connect(self.build_worker.deleteLater);self.build_worker.start();self.build_set.setEnabled(False);self.cancel_build.setEnabled(True)
-    def _build_progress(self,p):self.build_progress.setRange(0,max(1,int(p.get("total",1))));self.build_progress.setValue(int(p.get("done",0)));self.build_text.setText(str(p.get("message","")))
+        self._start_build(accessions)
+
+    def _resume_build(self):
+        from PySide6.QtWidgets import QInputDialog
+
+        if not self.project or self.build_worker:
+            return
+        records=self.manager.interpro.incomplete_annotation_sets(self.project.root)
+        choices={
+            f"{entry['annotation_set_id']} — {len(entry.get('completed_accessions', []))} completed, "
+            f"{len(entry.get('pending_accessions', []))} pending, {len(entry.get('failed_accessions', []))} failed":
+            entry["annotation_set_id"]
+            for entry in records if entry.get("requested_accessions") and entry.get("annotation_set_id")
+        }
+        if not choices:
+            QMessageBox.information(self,"Resume annotation set","No resumable annotation set is available.")
+            return
+        choice,accepted=QInputDialog.getItem(self,"Resume annotation set","Incomplete annotation set",list(choices),editable=False)
+        if accepted:
+            self._start_build((),resume_id=choices[choice])
+
+    def _start_build(self,accessions,*,resume_id=None):
+        self.build_worker=AnnotationSetBuildWorker(self.manager.interpro,self.project.root,accessions,resume_id=resume_id)
+        self.build_worker.progress.connect(self._build_progress)
+        self.build_worker.succeeded.connect(self._build_finished)
+        self.build_worker.failed.connect(self._build_failed)
+        self.build_worker.canceled.connect(self._build_canceled)
+        self.build_worker.finished.connect(self.build_worker.deleteLater)
+        self.build_set.setEnabled(False)
+        self.cancel_build.setEnabled(True)
+        self.build_worker.start()
+    def _build_progress(self,p):
+        self.build_progress.setRange(0,max(1,int(p.get("total",1))))
+        self.build_progress.setValue(int(p.get("done",0)))
+        lines=[str(p.get("message",""))]
+        if "completed" in p:
+            lines.append(f"Proteins: {p['completed']} completed · {p['pending']} pending · {p['failed']} failed")
+            lines.append(f"Elapsed: {p['elapsed_seconds']:.0f} s")
+            if p.get("eta_seconds") is not None:
+                lines[-1]+=f" · Estimated remaining: {p['eta_seconds']:.0f} s"
+        self.build_text.setText("\n".join(lines))
     def _build_finished(self,path):self.build_worker=None;self.build_set.setEnabled(True);self.cancel_build.setEnabled(False);self.build_text.setText("Annotation set is Ready.");self._populate_sets();self.annotation_set.setCurrentIndex(self.annotation_set.findData(Path(path).name));self.refresh_readiness()
     def _build_failed(self,message):self.build_worker=None;self.build_set.setEnabled(True);self.cancel_build.setEnabled(False);self.build_text.setText("Acquisition failed.");QMessageBox.warning(self,"Annotation acquisition failed",message)
     def _build_canceled(self,message):self.build_worker=None;self.build_set.setEnabled(True);self.cancel_build.setEnabled(False);self.build_text.setText(message)

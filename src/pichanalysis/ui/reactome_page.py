@@ -103,7 +103,7 @@ class ReactomePage(QWidget):
         self.method_help.setWordWrap(True)
         self.readiness = QLabel()
         self.readiness.setWordWrap(True)
-        self.run_button = QPushButton("5. Run Reactome analysis")
+        self.run_button = QPushButton("Run Reactome analysis")
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()

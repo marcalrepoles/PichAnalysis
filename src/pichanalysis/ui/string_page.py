@@ -59,7 +59,7 @@ class StringPage(QWidget):
         self.top_n=QSpinBox();self.top_n.setRange(1,1000);self.top_n.setValue(defaults.top_n)
         advanced_form=QFormLayout(self.advanced);advanced_form.addRow("Minimum hub degree",self.minimum_hub_degree);advanced_form.addRow("Maximum external nodes",self.max_external_nodes);advanced_form.addRow("Top N metrics in plots",self.top_n)
         self.guard_help=QLabel("Maximum external nodes is an operational safety limit. It does not rank or truncate the network.");self.guard_help.setWordWrap(True)
-        self.run_button=QPushButton("6. Run STRING analysis");self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide();self.running_text=QLabel()
+        self.run_button=QPushButton("Run STRING analysis");self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide();self.running_text=QLabel()
         config=QWidget();configuration=QVBoxLayout(config)
         configuration.addWidget(QLabel("1. Database"));configuration.addWidget(self.database);configuration.addWidget(self.open_database)
         form=QFormLayout();form.addRow("2. Seeds / target",self.target);form.addRow("Manual seed selection",self.manual)

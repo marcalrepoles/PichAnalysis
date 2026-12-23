@@ -106,9 +106,19 @@ summary <- data.frame(metric=c(
   stringsAsFactors=FALSE)
 readr::write_csv(summary, file.path(root, "summary.csv"))
 
+plot_failures <- data.frame(plot=character(), format=character(), file=character(), error=character())
 save_plot <- function(plot, name) {
-  ggplot2::ggsave(file.path(root, "graphs", paste0(name, ".png")), plot, width=10, height=7, dpi=160)
-  ggplot2::ggsave(file.path(root, "graphs", paste0(name, ".pdf")), plot, width=10, height=7)
+  for (format in c("png", "pdf")) {
+    destination <- file.path(root, "graphs", paste0(name, ".", format))
+    tryCatch(
+      if (format == "png") ggplot2::ggsave(destination, plot, width=10, height=7, dpi=160)
+      else ggplot2::ggsave(destination, plot, width=10, height=7),
+      error=function(error) {
+        plot_failures <<- rbind(plot_failures, data.frame(plot=name, format=format,
+          file=paste0("graphs/", name, ".", format), error=conditionMessage(error)))
+        warning("Could not generate ", name, ".", format, ": ", conditionMessage(error), call.=FALSE)
+      })
+  }
 }
 empty_plot <- function(title, message) ggplot2::ggplot() + ggplot2::annotate("text", x=0, y=0, label=message) +
   ggplot2::xlim(-1, 1) + ggplot2::ylim(-1, 1) + ggplot2::labs(title=title) + ggplot2::theme_void()
@@ -125,7 +135,7 @@ display <- if (nrow(significant)) head(significant, top_n) else head(enrichment,
 plot_title <- if (nrow(significant)) "Reactome pathway enrichment" else "Reactome pathways — exploratory display without significance cutoff"
 if (nrow(display)) {
   dot <- ggplot2::ggplot(display, ggplot2::aes(GeneRatio, stats::reorder(Pathway, GeneRatio), size=Target_count, color=FDR)) +
-    ggplot2::geom_point() + ggplot2::scale_color_continuous(limits=c(0, 1), guide="legend") +
+    ggplot2::geom_point() + ggplot2::scale_color_continuous(limits=c(0, 1), guide=ggplot2::guide_colorbar()) +
     ggplot2::labs(title=plot_title, x="GeneRatio", y="Pathway", color="FDR (BH)") + ggplot2::theme_minimal()
   display$FDR_score <- -log10(pmax(display$FDR, .Machine$double.xmin))
   bar <- ggplot2::ggplot(display, ggplot2::aes(stats::reorder(Pathway, FDR_score), FDR_score)) +
@@ -147,6 +157,7 @@ for (name in names(tabs)) {
   openxlsx::writeData(workbook, name, tabs[[name]])
 }
 openxlsx::saveWorkbook(workbook, file.path(root, "Reactome_analysis.xlsx"), overwrite=TRUE)
+if (nrow(plot_failures)) readr::write_csv(plot_failures, file.path(root, "graphs", "plot_failures.csv"))
 
 metadata <- list(run_id=p$`run-id`, snapshot_id=p$`snapshot-id`, reactome_release=p$`reactome-release`,
   organism=p$organism, tax_id=p$`tax-id`, mapping_policy=p$`mapping-policy`, target_definition=p$`target-name`,
@@ -154,7 +165,9 @@ metadata <- list(run_id=p$`run-id`, snapshot_id=p$`snapshot-id`, reactome_releas
   fdr_threshold=as.numeric(p$`fdr-cutoff`), fdr_method="Benjamini-Hochberg",
   frequency_definition="Unique canonical entities in the selected target",
   statistical_unit="Unique canonical Reactome entity", source="Local Reactome snapshot",
-  network_access=FALSE, target_background_adjustment=adjustment_record)
+  network_access=FALSE, target_background_adjustment=adjustment_record,
+  completion_status=if (nrow(plot_failures)) "Partial" else "Complete",
+  failed_plot_artifacts=if (nrow(plot_failures)) split(plot_failures, seq_len(nrow(plot_failures))) else list())
 write_json(metadata, file.path(run_root, "metadata.json"))
 write_json(metadata, file.path(root, "latest_metadata.json"))
 

@@ -583,8 +583,30 @@ class MainWindow(QMainWindow):
         worker.succeeded.connect(lambda stdout,stderr:self._kegg_finished(run_id));worker.failed.connect(lambda message,stderr:self._kegg_failed(message,stderr,parameters));worker.finished.connect(worker.deleteLater);worker.start()
     def _kegg_finished(self,run_id:str)->None:
         self.kegg_worker=None;self.analyses_page.kegg_page.set_running(False)
-        try:self.analyses_page.kegg_page.show_outputs(read_kegg_outputs(self.project));self.scripts_page.set_project_scripts(self.project.root/"scripts"/"runs")
+        try:
+            outputs=read_kegg_outputs(self.project,run_id)
+            self.analyses_page.kegg_page.show_outputs(outputs)
+            self._show_plot_failures("KEGG",outputs.metadata)
+            self.scripts_page.set_project_scripts(self.project.root/"scripts"/"runs")
         except RuntimeError as error:QMessageBox.warning(self,"KEGG results",str(error))
+
+    def _show_plot_failures(self,module,metadata):
+        if not self.project or metadata.get("completion_status")!="Partial":
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        path=self.project.root/"analyses"/module/"runs"/str(metadata["run_id"])/"graphs"/"plot_failures.csv"
+        box=QMessageBox(self)
+        box.setWindowTitle(f"{module} analysis partially completed")
+        box.setText("The result tables were saved. One or more plot files could not be generated.")
+        open_log=box.addButton("Open plot failure log",QMessageBox.ButtonRole.ActionRole)
+        open_log.setEnabled(path.is_file())
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton()==open_log:
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                QMessageBox.warning(self,"Could not open plot failure log",str(path))
     def _kegg_failed(self,message:str,stderr:str,parameters:dict)->None:
         self.kegg_worker=None;self.analyses_page.kegg_page.set_running(False);self.scripts_page.result_view.setPlainText(stderr)
         import re
@@ -608,6 +630,7 @@ class MainWindow(QMainWindow):
     def _reactome_finished(self,outputs)->None:
         self.reactome_worker=None;self.analyses_page.reactome_page.set_running(False)
         self.analyses_page.reactome_page.show_outputs(outputs)
+        self._show_plot_failures("Reactome",outputs.metadata)
         if self.project:self.scripts_page.set_project_scripts(self.project.root/"scripts"/"runs")
 
     def _reactome_failed(self,message:str)->None:
@@ -637,6 +660,7 @@ class MainWindow(QMainWindow):
     def _mitocarta_finished(self,outputs)->None:
         self.mitocarta_worker=None;self.analyses_page.mitocarta_page.set_running(False)
         self.analyses_page.mitocarta_page.show_outputs(outputs)
+        self._show_plot_failures("MitoCarta",outputs.metadata)
         if self.project:self.scripts_page.set_project_scripts(self.project.root/"scripts"/"runs")
 
     def _mitocarta_failed(self,message:str)->None:

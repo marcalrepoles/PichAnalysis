@@ -78,7 +78,7 @@ class ComplexPage(QWidget):
         self.top_n = QSpinBox(); self.top_n.setRange(1,10000); self.top_n.setValue(defaults.top_n)
         form = QFormLayout(self.advanced)
         form.addRow("FDR threshold",self.fdr); form.addRow("Minimum overlap",self.minimum_overlap); form.addRow("Top N in plots",self.top_n)
-        self.run_button = QPushButton("5. Run analysis")
+        self.run_button = QPushButton("Run analysis")
         self.progress = QProgressBar(); self.progress.setRange(0,0); self.progress.hide()
         self.running_text = QLabel()
         config = QWidget(); layout = QVBoxLayout(config)

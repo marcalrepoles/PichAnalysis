@@ -72,7 +72,7 @@ class MtdnaPage(QWidget):
         advanced_form.addRow("Minimum overlap",self.minimum_overlap)
         advanced_form.addRow("Top N in plots",self.top_n)
         self.readiness = QLabel(); self.readiness.setWordWrap(True)
-        self.run_button = QPushButton("5. Run analysis")
+        self.run_button = QPushButton("Run analysis")
         self.progress = QProgressBar(); self.progress.setRange(0,0); self.progress.hide()
         self.running_text = QLabel()
         config = QWidget(); config_layout = QVBoxLayout(config)
