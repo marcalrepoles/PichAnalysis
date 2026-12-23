@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         self.analyses_page.protein_explorer_requested.connect(self._open_protein_explorer)
         self.protein_explorer_page.historical_result_requested.connect(self._open_historical_result)
         self.protein_explorer_page.source_result_requested.connect(self._open_source_result)
+        self.pathway_explorer_page.protein_requested.connect(self._open_protein_explorer)
         self.navigation.setCurrentRow(0)
         self.project_page.new_button.clicked.connect(self._new_project)
         self.project_page.open_button.clicked.connect(self._open_project)

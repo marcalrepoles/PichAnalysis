@@ -16,6 +16,7 @@ from ..core.databases.kegg import KEGG_USAGE_URL
 from ..core.databases.reactome import CORE_FILES, DIAGRAM_ARCHIVE, ReactomeDownloadCancelled, ReactomeProvider
 from ..core.databases.mitocarta import FILES as MITOCARTA_FILES, MitoCartaDownloadCancelled, MitoCartaProvider
 from ..core.interpro_database import InterProCancelled, InterProProvider
+from ..core.reactome_interactive import INTERACTIVE_URL
 from .string_database_card import StringDatabaseCard, StringDownloadWorker
 from .complex_portal_database_card import ComplexPortalDatabaseCard
 from .mtdna_evidence_card import MtdnaEvidenceCard
@@ -146,6 +147,37 @@ class ReactomeDiagramDownloadWorker(QThread):
     def cancel(self) -> None: self._cancel.set()
 
 
+class ReactomeInteractiveDownloadWorker(QThread):
+    progress = Signal(dict); succeeded = Signal(str); failed = Signal(str); canceled = Signal(str)
+    def __init__(self, manager: DatabaseManager, provider: ReactomeProvider | None = None):
+        super().__init__(); self.manager=manager; self.provider=provider or ReactomeProvider(); self._cancel=threading.Event()
+    def run(self):
+        snapshot=None
+        try:
+            active=self.manager.reactome.active_snapshot();manifest=self.manager.reactome.manifest(active);release=str(manifest.get("release_version") or "")
+            if not release or release.lower()=="unknown":raise ValueError("Reactome release is unknown; native diagram resources cannot be version-locked.")
+            source=active/"raw"/"humanPathwaysWithDiagrams.txt";ids=[]
+            for line in source.read_text(encoding="utf-8").splitlines():
+                stable=next((part for part in line.split("\t") if part.startswith("R-HSA-")),"")
+                if stable and stable not in ids:ids.append(stable)
+            if not ids:raise ValueError("The installed Reactome snapshot contains no human pathways with diagrams.")
+            snapshot=self.manager.reactome.create_interactive_staging();self.manager.reactome.mark_downloading(snapshot,"interactive");records=[]
+            for index,stable in enumerate(ids,1):
+                for filename in (f"{stable}.json",f"{stable}.graph.json"):
+                    if self._cancel.is_set():raise ReactomeDownloadCancelled("Reactome interactive resource download was canceled.")
+                    url=INTERACTIVE_URL.format(release=release,filename=filename)
+                    records.append(self.provider.download_url(url,snapshot/"interactive"/filename,filename,
+                        progress=lambda name,done,total,i=index:self.progress.emit({"pathway_index":i,"pathway_total":len(ids),"filename":name,"bytes_downloaded":done,"bytes_total":total}),cancel_requested=self._cancel.is_set))
+            self.succeeded.emit(str(self.manager.reactome.finalize_interactive(snapshot,records)))
+        except ReactomeDownloadCancelled as error:
+            if snapshot is not None:self.manager.reactome.mark_incomplete(snapshot,"interactive")
+            self.canceled.emit(str(error))
+        except Exception as error:
+            if snapshot is not None:self.manager.reactome.mark_component_error(snapshot,"interactive",str(error))
+            self.failed.emit(str(error))
+    def cancel(self):self._cancel.set()
+
+
 class MitoCartaDownloadWorker(QThread):
     progress = Signal(dict); succeeded = Signal(str); failed = Signal(str); canceled = Signal(str)
     def __init__(self, manager: DatabaseManager, provider: MitoCartaProvider | None = None):
@@ -239,6 +271,7 @@ class DatabaseManagerPage(QWidget):
         self.worker: DatabaseDownloadWorker | None = None
         self.reactome_worker: ReactomeCoreDownloadWorker | None = None
         self.reactome_diagram_worker: ReactomeDiagramDownloadWorker | None = None
+        self.reactome_interactive_worker: ReactomeInteractiveDownloadWorker | None = None
         self._reactome_attempt_error = ""
         self.mitocarta_worker: MitoCartaDownloadWorker | None = None
         self._mitocarta_attempt_error = ""
@@ -307,6 +340,7 @@ class DatabaseManagerPage(QWidget):
         layout = QVBoxLayout(card)
         self.reactome_state_label = QLabel()
         self.reactome_diagram_state_label = QLabel()
+        self.reactome_interactive_state_label = QLabel()
         self.reactome_details = QLabel()
         self.reactome_details.setWordWrap(True)
         self.reactome_progress = QProgressBar()
@@ -316,19 +350,27 @@ class DatabaseManagerPage(QWidget):
         self.reactome_error_label.setWordWrap(True)
         self.reactome_primary_button = QPushButton("Download")
         self.reactome_diagram_button = QPushButton("Download diagrams")
+        self.reactome_interactive_button = QPushButton("Download interactive resources")
+        self.reactome_interactive_verify_button = QPushButton("Verify interactive resources")
+        self.reactome_interactive_remove_button = QPushButton("Remove interactive resources")
+        self.reactome_details_button = QPushButton("Details")
         self.reactome_cancel_button = QPushButton("Cancel")
         self.reactome_folder_button = QPushButton("Open database folder")
         actions = QHBoxLayout()
-        for button in (self.reactome_primary_button, self.reactome_diagram_button, self.reactome_cancel_button, self.reactome_folder_button):
+        for button in (self.reactome_primary_button, self.reactome_diagram_button, self.reactome_interactive_button, self.reactome_interactive_verify_button, self.reactome_interactive_remove_button, self.reactome_details_button, self.reactome_cancel_button, self.reactome_folder_button):
             actions.addWidget(button)
         for widget in (
-            self.reactome_state_label, self.reactome_diagram_state_label, self.reactome_details, self.reactome_progress,
+            self.reactome_state_label, self.reactome_diagram_state_label, self.reactome_interactive_state_label, self.reactome_details, self.reactome_progress,
             self.reactome_progress_text, self.reactome_error_label,
         ):
             layout.addWidget(widget)
         layout.addLayout(actions)
         self.reactome_primary_button.clicked.connect(self._start_reactome)
         self.reactome_diagram_button.clicked.connect(self._start_reactome_diagrams)
+        self.reactome_interactive_button.clicked.connect(self._start_reactome_interactive)
+        self.reactome_interactive_verify_button.clicked.connect(self._verify_reactome_interactive)
+        self.reactome_interactive_remove_button.clicked.connect(self._remove_reactome_interactive)
+        self.reactome_details_button.clicked.connect(self._show_reactome_details)
         self.reactome_cancel_button.clicked.connect(self.cancel_reactome)
         self.reactome_folder_button.clicked.connect(self._open_reactome_folder)
         return card
@@ -392,12 +434,14 @@ class DatabaseManagerPage(QWidget):
         manifest = database.manifest(active) if active else {}
         core_running = bool(self.reactome_worker and self.reactome_worker.isRunning())
         diagram_running = bool(self.reactome_diagram_worker and self.reactome_diagram_worker.isRunning())
-        running = core_running or diagram_running
+        interactive_running = bool(self.reactome_interactive_worker and self.reactome_interactive_worker.isRunning())
+        running = core_running or diagram_running or interactive_running
         state = DatabaseState.DOWNLOADING if running else database.state()
         diagram_info = database.diagram_manifest()
         diagram_state = "Downloading" if diagram_running else database.diagram_state()
         self.reactome_state_label.setText(f"Core Data: {state}")
         self.reactome_diagram_state_label.setText(f"Pathway Diagrams: {diagram_state}")
+        interactive=database.interactive_manifest();self.reactome_interactive_state_label.setText(f"Interactive pathway resources: {'Downloading' if interactive_running else interactive.get('status',DatabaseState.NOT_INSTALLED)}")
         release = manifest.get("release_version")
         release_text = str(release) if release and str(release).lower() != "unknown" else "Unknown"
         snapshot_text = active.name if active else "—"
@@ -409,6 +453,10 @@ class DatabaseManagerPage(QWidget):
         self.reactome_primary_button.setEnabled(not running)
         self.reactome_diagram_button.setText("Update diagrams" if database.is_diagrams_ready() else "Download diagrams")
         self.reactome_diagram_button.setEnabled(not running and active is not None)
+        self.reactome_interactive_button.setText("Reinstall interactive resources" if database.is_interactive_ready() else "Download interactive resources")
+        self.reactome_interactive_button.setEnabled(not running and active is not None)
+        self.reactome_interactive_verify_button.setEnabled(not running and database.is_interactive_ready())
+        self.reactome_interactive_remove_button.setEnabled(not running and database.is_interactive_ready())
         self.reactome_cancel_button.setEnabled(running)
         self.reactome_error_label.setText(
             f"Last attempt failed: {self._reactome_attempt_error}" if self._reactome_attempt_error else ""
@@ -507,6 +555,31 @@ class DatabaseManagerPage(QWidget):
     def cancel_interpro(self):
         if self.interpro_worker:self.interpro_progress_text.setText("Cancellation requested. The current request will stop safely.");self.interpro_worker.cancel()
 
+    def _start_reactome_interactive(self):
+        if self.reactome_interactive_worker and self.reactome_interactive_worker.isRunning():return
+        self._reactome_attempt_error="";self.reactome_interactive_worker=ReactomeInteractiveDownloadWorker(self.manager)
+        self.reactome_interactive_worker.progress.connect(self._show_reactome_interactive_progress);self.reactome_interactive_worker.succeeded.connect(self._reactome_interactive_finished);self.reactome_interactive_worker.failed.connect(self._reactome_interactive_failed);self.reactome_interactive_worker.canceled.connect(self._reactome_interactive_canceled);self.reactome_interactive_worker.finished.connect(self.reactome_interactive_worker.deleteLater);self.reactome_interactive_worker.start();self._refresh_reactome()
+    def _show_reactome_interactive_progress(self,payload):
+        done,total=int(payload.get("bytes_downloaded",0)),int(payload.get("bytes_total",0));self.reactome_progress.setRange(0,total if total else 0)
+        if total:self.reactome_progress.setValue(done)
+        self.reactome_progress_text.setText(f"Downloading version-locked Reactome interactive resources\nPathway {payload.get('pathway_index')} of {payload.get('pathway_total')}: {payload.get('filename')}\n{self._format_bytes(done)}"+(f" / {self._format_bytes(total)}" if total else " (total size unknown)"))
+    def _reactome_interactive_finished(self,_snapshot):self.reactome_interactive_worker=None;self.reactome_progress.setRange(0,1);self.reactome_progress.setValue(1);self.reactome_progress_text.setText("Reactome interactive pathway resources are ready.");self.refresh()
+    def _reactome_interactive_failed(self,message):self.reactome_interactive_worker=None;self._reactome_attempt_error=message;self.reactome_progress_text.setText("Interactive resource update failed; the previous snapshot remains active.");self.refresh();QMessageBox.warning(self,"Reactome interactive resource download failed",message)
+    def _reactome_interactive_canceled(self,message):self.reactome_interactive_worker=None;self.reactome_progress.setRange(0,1);self.reactome_progress.setValue(0);self.reactome_progress_text.setText(message);self.refresh()
+    def _verify_reactome_interactive(self):
+        try:valid=self.manager.reactome.verify_interactive()
+        except Exception as error:valid=False;message=str(error)
+        else:message="All original interactive resource files match their recorded SHA-256 hashes and parse as matching layout/graph pairs." if valid else "Interactive resource verification failed."
+        (QMessageBox.information if valid else QMessageBox.warning)(self,"Reactome interactive resource verification",message)
+    def _remove_reactome_interactive(self):
+        warning="Remove the interactive resources from the active Reactome installation? Historical snapshots are retained because they may be required to reproduce earlier work. Scientific results and projects are not removed."
+        if QMessageBox.question(self,"Remove Reactome interactive resources",warning)!=QMessageBox.StandardButton.Yes:return
+        self.manager.reactome.remove_interactive();self.refresh()
+    def _show_reactome_details(self):
+        manifest=self.manager.reactome.manifest();component=self.manager.reactome.interactive_manifest();installed=component.get("installed_size")
+        text=f"Release: {manifest.get('release_version','Unknown')}\nOrganism: Homo sapiens (NCBI Taxonomy 9606)\nSource: {component.get('source_base_url','https://reactome.org/download/{release}/diagram/')}\nLicense: {component.get('license','Reactome data: CC0; pathway diagrams and graphics: CC BY 4.0')}\nDownload size before installation: Unknown\nEstimated storage before installation: Unknown\nInstalled size: {self._format_bytes(int(installed)) if installed is not None else 'Unknown'}\nInstalled pathway pairs: {component.get('pair_count','Unknown')}"
+        QMessageBox.information(self,"Reactome details",text)
+
     def _start_reactome_diagrams(self) -> None:
         if self.reactome_diagram_worker and self.reactome_diagram_worker.isRunning(): return
         self._reactome_attempt_error = ""; self.reactome_diagram_worker = ReactomeDiagramDownloadWorker(self.manager)
@@ -592,12 +665,16 @@ class DatabaseManagerPage(QWidget):
         if self.reactome_diagram_worker:
             self.reactome_progress_text.setText("Cancellation requested. The diagram update will stop safely.")
             self.reactome_diagram_worker.cancel()
+        if self.reactome_interactive_worker:
+            self.reactome_progress_text.setText("Cancellation requested. The interactive resource download will stop safely.")
+            self.reactome_interactive_worker.cancel()
 
     def is_running(self) -> bool:
         return bool(
             (self.worker and self.worker.isRunning())
             or (self.reactome_worker and self.reactome_worker.isRunning())
             or (self.reactome_diagram_worker and self.reactome_diagram_worker.isRunning())
+            or (self.reactome_interactive_worker and self.reactome_interactive_worker.isRunning())
             or (self.mitocarta_worker and self.mitocarta_worker.isRunning())
             or (self.interpro_worker and self.interpro_worker.isRunning())
             or self.string_card.is_running()

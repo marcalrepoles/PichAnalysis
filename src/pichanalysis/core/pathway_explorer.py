@@ -16,6 +16,7 @@ from typing import Any, Iterable
 import pandas as pd
 
 from .project import Project
+from .reactome_interactive import parse_reactome_pair
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,7 @@ class GraphicElement:
     height: float | None
     coords: tuple[float, ...]
     entity_ids: tuple[str, ...]
+    attributes: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,7 @@ class PathwayReaction:
     reaction_type: str
     substrates: tuple[str, ...]
     products: tuple[str, ...]
+    attributes: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -419,7 +422,7 @@ class ReactomePathwayRepository:
         for row in relations.to_dict("records"):
             if row["child"] in names and row["parent"] in names:parents.setdefault(row["child"],[]).append(names[row["parent"]])
         pathways["pathway_id"]=pathways.stable_id;pathways["organism_code"]="R-HSA";pathways["tax_id"]=str(self.manifest.get("tax_id","9606"));pathways["category"]=pathways.stable_id.map(lambda value:"; ".join(parents.get(value,[])) or "Top-level or unavailable")
-        pathways["source"]="Reactome";pathways["version"]=str(self.manifest.get("release_version") or "Unknown");pathways["snapshot_id"]=self.snapshot.name;pathways["has_structure"]=False;index=self._diagram_index();pathways["has_diagram"]=pathways.stable_id.str.upper().isin(index);pathways["map_scope"]="curated pathway database";pathways["inference_status"]="Not documented by installed flat files"
+        pathways["source"]="Reactome";pathways["version"]=str(self.manifest.get("release_version") or "Unknown");pathways["snapshot_id"]=self.snapshot.name;interactive=set(self.database.interactive_index(self.snapshot));pathways["has_structure"]=pathways.stable_id.str.upper().isin(interactive);index=self._diagram_index();pathways["has_diagram"]=pathways.stable_id.str.upper().isin(index)|pathways["has_structure"];pathways["map_scope"]="curated pathway database";pathways["inference_status"]="Not documented by installed flat files"
         return pathways[["pathway_id","name","organism_code","tax_id","category","source","version","snapshot_id","has_structure","has_diagram","map_scope","inference_status"]]
 
     def search(self,query="",*,organism="",category="",exact=False)->pd.DataFrame:
@@ -457,10 +460,28 @@ class ReactomePathwayRepository:
         if image:files.append({"path":image.relative_to(self.snapshot).as_posix(),"sha256":_sha256(image)})
         summaries=self._table("pathway2summation.txt",("pathway_id","summary"));summary="; ".join(summaries.loc[summaries.pathway_id.eq(pathway_id),"summary"].tolist())
         diagram_info=self.manifest.get("components",{}).get("diagrams",{});provenance={"source":"Reactome","version":str(row.version),"snapshot_id":self.snapshot.name,"organism":"Homo sapiens","tax_id":str(row.tax_id),"license":"Data: CC0; pathway diagrams: CC BY 4.0","obtained_at":self.manifest.get("retrieved_at",self.manifest.get("download_completed_at","Unknown")),"files":files,"summary":summary,"structure_origin":"Reactome flat mapping and hierarchy files","diagram_origin":diagram_info.get("source_url",diagram_info.get("source","Unknown")),"image_structure_compatible":False}
-        limitations=["Installed Reactome flat files do not contain PhysicalEntity instances, reactions, complexes, sets, compartments, modifications or graphical coordinates.","Reference identifier associations must not be interpreted as physical entities or reaction participants.","The local Reactome PNG is static because no matching diagram structure is installed and version-level diagram/structure compatibility cannot be established."]
-        if not image:limitations.append("Official Reactome diagram is unavailable in this snapshot.")
+        interactive=self.database.interactive_paths(pathway_id,self.snapshot)
+        if interactive:
+            native=parse_reactome_pair(interactive[0].read_bytes(),interactive[1].read_bytes(),pathway_id);entity_by_db={}
+            for node in native.graph_nodes:
+                entity_id=f"reactome:{node.db_id}";entity_by_db[node.db_id]=entity_id
+                attributes={"stable_id":node.stable_id,"reference_identifier":node.identifier or node.standard_identifier,"uniprot_accession":node.identifier if node.schema_class in {"EntityWithAccessionedSequence","Protein"} else "","isoform":node.identifier if "-" in node.identifier else "","parents":"; ".join(node.parents),"children":"; ".join(node.children),"gene_names":"; ".join(node.gene_names),"provenance_file":interactive[1].name}
+                entities.append(BiologicalEntity(entity_id,node.stable_id or node.db_id,node.schema_class,node.display_name,"R-HSA",tuple(x for x in (node.identifier,node.standard_identifier) if x),"Reactome native graph entity",attributes))
+            graphics=[]
+            for item in (*native.compartments,*native.nodes,*native.edges,*native.notes,*native.links,*native.shadows):
+                width=(item.max_x-item.min_x) if item.max_x is not None and item.min_x is not None else None;height=(item.max_y-item.min_y) if item.max_y is not None and item.min_y is not None else None;x=(item.min_x+item.max_x)/2 if width is not None else None;y=(item.min_y+item.max_y)/2 if height is not None else None
+                associated=[]
+                for node in native.graph_nodes:
+                    if (item.object_id in node.diagram_ids or (item.reactome_id and item.reactome_id == node.db_id)) and node.db_id in entity_by_db:associated.append(entity_by_db[node.db_id])
+                graphics.append(GraphicElement(item.object_id,item.reactome_id,0,item.display_name,item.object_type,x,y,width,height,(),tuple(associated),item.raw))
+            reactions=[PathwayReaction(event.stable_id or event.db_id,event.db_id,event.schema_class,event.inputs,event.outputs,{"catalysts":event.catalysts,"activators":event.activators,"inhibitors":event.inhibitors,"requirements":event.requirements,"preceding":event.preceding,"following":event.following,"diagram_ids":event.diagram_ids,"raw":event.raw}) for event in native.graph_events]
+            compartments={item.object_id:item.display_name for item in native.compartments};provenance["interactive_resources"]={"layout":interactive[0].relative_to(self.snapshot).as_posix(),"graph":interactive[1].relative_to(self.snapshot).as_posix(),"release":str(row.version)};provenance["native_bounds"]=native.bounds;provenance["image_structure_compatible"]=True
+            limitations=list(native.limitations)+["Native diagram graph files do not contain all attributes of the full Reactome data model; absent modifications, evidence or references remain unavailable."]
+        else:
+            graphics=[];reactions=[];compartments={};limitations=["Installed Reactome flat files do not contain PhysicalEntity instances, reactions, complexes, sets, compartments, modifications or graphical coordinates.","Reference identifier associations must not be interpreted as physical entities or reaction participants.","The local Reactome PNG is static because no matching diagram structure is installed and version-level diagram/structure compatibility cannot be established."]
+            if not image:limitations.append("Official Reactome diagram is unavailable in this snapshot.")
         reference=PathwayRef("Reactome",pathway_id,"R-HSA",str(row.tax_id),self.snapshot.name)
-        return PathwayModel(reference,pathway_id,str(row["name"]),entities,[],[],[],{},image,None,provenance,limitations,hierarchy=hierarchy)
+        return PathwayModel(reference,pathway_id,str(row["name"]),entities,graphics,[],reactions,{},image,interactive[0] if interactive else None,provenance,limitations,compartments=compartments,hierarchy=hierarchy)
 
 
 def state_path(project: Project) -> Path:

@@ -4,6 +4,7 @@ from datetime import datetime,timezone
 from pathlib import Path
 from .database_registry import DatabaseState
 from .databases.reactome import BASE_URL,CORE_FILES,DATA_LICENSE,DIAGRAM_ARCHIVE,DIAGRAM_LICENSE,DIAGRAM_URL,ReactomeDownloadCancelled,safe_extract_tar
+from .reactome_interactive import INTERACTIVE_LICENSE,validate_pair,sha256
 
 def _now():return datetime.now(timezone.utc).isoformat()
 def _sha(path:Path):
@@ -41,6 +42,51 @@ class ReactomeDatabase:
   snap=self.create_staging_snapshot();shutil.rmtree(snap/"raw");shutil.copytree(active/"raw",snap/"raw");old=self.manifest(active);m=self.manifest(snap)
   for key in ("release_version","retrieved_at","files"):m[key]=old.get(key,m.get(key))
   m["components"]={"core":{"status":DatabaseState.READY},"diagrams":{"status":DatabaseState.INCOMPLETE,"license":DIAGRAM_LICENSE}};(snap/"archives").mkdir();self._write_manifest(snap,m);return snap
+ def create_interactive_staging(self)->Path:
+  active=self.active_snapshot()
+  if active is None:raise RuntimeError("Reactome Core Data must be installed before interactive pathway resources.")
+  snap=self.create_staging_snapshot();shutil.rmtree(snap/"raw");shutil.copytree(active/"raw",snap/"raw")
+  for name in ("diagrams","diagram_index.csv"):
+   source=active/name
+   if source.is_dir():shutil.copytree(source,snap/name)
+   elif source.is_file():shutil.copy2(source,snap/name)
+  old=self.manifest(active);m=self.manifest(snap)
+  for key in ("release_version","retrieved_at","files"):m[key]=old.get(key,m.get(key))
+  m["components"]=dict(old.get("components",{}));m["components"]["core"]={"status":DatabaseState.READY};m["components"]["interactive"]={"status":DatabaseState.INCOMPLETE,"license":INTERACTIVE_LICENSE,"download_size":"Unknown","estimated_storage":"Unknown"}
+  (snap/"interactive").mkdir();self._write_manifest(snap,m);return snap
+ def finalize_interactive(self,snap:Path,source_records:list[dict]|None=None)->Path:
+  snap=Path(snap);release=str(self.manifest(snap).get("release_version") or "")
+  if not release or release=="unknown":raise ValueError("Reactome release is unknown; interactive resources cannot be version-locked.")
+  root=snap/"interactive";rows=[];files=[]
+  for layout in sorted(root.glob("R-HSA-*.json")):
+   if layout.name.endswith(".graph.json"):continue
+   stable_id=layout.stem;graph=root/f"{stable_id}.graph.json"
+   if not graph.is_file():raise ValueError(f"Missing Reactome graph JSON for {stable_id}.")
+   model=validate_pair(layout,graph,stable_id)
+   rows.append((stable_id,layout.name,graph.name,len(model.nodes),len(model.edges),len(model.graph_nodes),len(model.graph_events)))
+   for path in (layout,graph):files.append({"filename":path.name,"relative_path":path.relative_to(snap).as_posix(),"size":path.stat().st_size,"sha256":sha256(path),"source_url":next((x.get("source_url",x.get("source","")) for x in source_records or [] if x.get("name")==path.name),"")})
+  if not rows:raise ValueError("No valid Homo sapiens Reactome interactive pathway pairs were found.")
+  index=snap/"interactive_index.csv";part=index.with_name(index.name+".part")
+  with part.open("w",newline="",encoding="utf-8") as stream:writer=csv.writer(stream);writer.writerow(("stable_id","layout","graph","layout_nodes","layout_edges","graph_nodes","graph_events"));writer.writerows(rows)
+  os.replace(part,index);completed=_now();total=sum(item["size"] for item in files);m=self.manifest(snap);m.update(status=DatabaseState.READY,download_completed_at=completed);m.setdefault("components",{})["interactive"]={"status":DatabaseState.READY,"release_version":release,"organism":"Homo sapiens","tax_id":"9606","license":INTERACTIVE_LICENSE,"source_base_url":f"https://reactome.org/download/{release}/diagram/","retrieved_at":completed,"pair_count":len(rows),"installed_size":total,"download_size":total,"index":"interactive_index.csv","files":files};self._write_manifest(snap,m);self._atomic_json(self.active_pointer,{"snapshot_id":snap.name,"activated_at":completed});return snap
+ def install_interactive_from_directory(self,source:Path)->Path:
+  snap=self.create_interactive_staging()
+  try:
+   for path in Path(source).glob("R-HSA-*.json"):shutil.copy2(path,snap/"interactive"/path.name)
+   return self.finalize_interactive(snap)
+  except Exception as error:self.mark_component_error(snap,"interactive",str(error));raise
+ def remove_interactive(self)->Path:
+  active=self.active_snapshot()
+  if active is None:raise RuntimeError("Reactome Core Data is not installed.")
+  snap=self.create_staging_snapshot();shutil.rmtree(snap/"raw");shutil.copytree(active/"raw",snap/"raw")
+  for name in ("diagrams","diagram_index.csv"):
+   source=active/name
+   if source.is_dir():shutil.copytree(source,snap/name)
+   elif source.is_file():shutil.copy2(source,snap/name)
+  old=self.manifest(active);m=self.manifest(snap)
+  for key in ("release_version","retrieved_at","files"):m[key]=old.get(key,m.get(key))
+  m["components"]={key:value for key,value in old.get("components",{}).items() if key!="interactive"};m["components"]["core"]={"status":DatabaseState.READY};m.update(status=DatabaseState.READY,download_completed_at=_now())
+  self._write_manifest(snap,m);self._atomic_json(self.active_pointer,{"snapshot_id":snap.name,"activated_at":_now()});return snap
  def install_from_directory(self,source:Path)->Path:
   snap=self.create_staging_snapshot();raw=snap/"raw"
   try:
@@ -105,6 +151,30 @@ class ReactomeDatabase:
    except (OSError,json.JSONDecodeError):pass
   return DatabaseState.NOT_INSTALLED
  def diagram_manifest(self):return self.manifest().get("components",{}).get("diagrams",{})
+ def interactive_manifest(self,snapshot:Path|None=None):return self.manifest(snapshot).get("components",{}).get("interactive",{})
+ def is_interactive_ready(self,snapshot:Path|None=None):return self.interactive_manifest(snapshot).get("status")==DatabaseState.READY
+ def interactive_index(self,snapshot:Path|None=None):
+  snap=snapshot or self.active_snapshot();index=snap/"interactive_index.csv" if snap else None
+  if not index or not index.is_file():return {}
+  try:
+   with index.open(newline="",encoding="utf-8") as stream:return {row["stable_id"]:row for row in csv.DictReader(stream)}
+  except (OSError,KeyError,csv.Error):return {}
+ def interactive_paths(self,stable_id:str,snapshot:Path|None=None):
+  snap=snapshot or self.active_snapshot();row=self.interactive_index(snap).get(str(stable_id).upper())
+  if not snap or not row:return None
+  root=(snap/"interactive").resolve();layout=(root/row["layout"]).resolve();graph=(root/row["graph"]).resolve()
+  return (layout,graph) if layout.is_file() and graph.is_file() and root in layout.parents and root in graph.parents else None
+ def verify_interactive(self,snapshot:Path|None=None):
+  snap=snapshot or self.active_snapshot();component=self.interactive_manifest(snap)
+  if not snap or component.get("status")!=DatabaseState.READY:return False
+  for item in component.get("files",[]):
+   path=snap/item.get("relative_path","")
+   if not path.is_file() or sha256(path)!=item.get("sha256"):return False
+  for stable_id in self.interactive_index(snap):
+   paths=self.interactive_paths(stable_id,snap)
+   if not paths:return False
+   validate_pair(paths[0],paths[1],stable_id)
+  return True
  def diagram_index(self):
   snap=self.active_snapshot();index=snap/"diagram_index.csv" if snap else None
   if not index or not index.is_file():return {}

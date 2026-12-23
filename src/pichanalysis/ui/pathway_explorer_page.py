@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import pandas as pd
 
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QColor, QBrush, QPen, QPixmap
+from PySide6.QtCore import Qt, QThread, Signal, QRectF, QPointF
+from PySide6.QtGui import QColor, QBrush, QPen, QPixmap, QPainterPath, QPolygonF
 from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGraphicsItem,
-    QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
+    QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsPathItem, QGraphicsSimpleTextItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
     QAbstractItemView, QLabel, QLineEdit, QPushButton, QSplitter, QTabWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -31,13 +31,26 @@ class PathwayGraphicsView(QGraphicsView):
         self._scene=QGraphicsScene(self);self.setScene(self._scene);self._rectangles={};self._model=None
     def show_model(self,model:PathwayModel):
         self._scene.clear();self._rectangles={};self._model=model
-        if model.image_path and model.image_path.is_file():
+        native=model.reference.source=="Reactome" and bool(model.provenance.get("interactive_resources"))
+        if model.image_path and model.image_path.is_file() and not native:
             pixmap=QPixmap(str(model.image_path));self._scene.addItem(QGraphicsPixmapItem(pixmap));self._scene.setSceneRect(pixmap.rect())
         for graphic in model.graphics if model.provenance.get("image_structure_compatible",True) else []:
             if None in (graphic.x,graphic.y,graphic.width,graphic.height):continue
-            item=QGraphicsRectItem(graphic.x-graphic.width/2,graphic.y-graphic.height/2,graphic.width,graphic.height)
-            item.setData(0,graphic.graphic_id);item.setPen(QPen(QColor(0,0,0,0)));item.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+            raw=graphic.attributes;left=graphic.x-graphic.width/2;top=graphic.y-graphic.height/2;rect=QRectF(left,top,graphic.width,graphic.height);path=QPainterPath();renderable=str(raw.get("renderableClass","")).casefold()
+            if graphic.graphic_type=="edge":
+                for segment in raw.get("segments",[]):
+                    start,end=segment.get("from",{}),segment.get("to",{});path.moveTo(float(start.get("x",0)),float(start.get("y",0)));path.lineTo(float(end.get("x",0)),float(end.get("y",0)))
+            elif renderable in {"chemical","chemicaldrug"}:path.addEllipse(rect)
+            elif renderable=="complex":
+                cut=min(7.0,graphic.height/3);path.addPolygon(QPolygonF([QPointF(left+cut,top),QPointF(left+graphic.width-cut,top),QPointF(left+graphic.width,top+cut),QPointF(left+graphic.width,top+graphic.height-cut),QPointF(left+graphic.width-cut,top+graphic.height),QPointF(left+cut,top+graphic.height),QPointF(left,top+graphic.height-cut),QPointF(left,top+cut)]));path.closeSubpath()
+            elif renderable in {"entityset","processnode","encapsulatednode","compartment"}:path.addRoundedRect(rect,6,6)
+            else:path.addRect(rect)
+            item=QGraphicsPathItem(path);item.setData(0,graphic.graphic_id);item.setPen(QPen(QColor("#B45309") if graphic.graphic_type=="compartment" else QColor("#374151"),1));item.setBrush(QBrush(QColor(250,240,240,80) if graphic.graphic_type=="compartment" else QColor(219,234,254,180) if graphic.graphic_type=="node" else Qt.BrushStyle.NoBrush))
             item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable);self._scene.addItem(item);self._rectangles[graphic.graphic_id]=item
+            if graphic.label and graphic.graphic_type in {"node","compartment"}:
+                text=QGraphicsSimpleTextItem(graphic.label);text.setPos(left+3,top+2);text.setZValue(item.zValue()+1);self._scene.addItem(text)
+        if native:
+            min_x,min_y,max_x,max_y=(model.provenance.get("native_bounds") or (0,0,0,0));self._scene.setSceneRect(QRectF(min_x,min_y,max_x-min_x,max_y-min_y))
         self.fit()
     def mouseReleaseEvent(self,event):
         super().mouseReleaseEvent(event)
@@ -55,7 +68,7 @@ class PathwayGraphicsView(QGraphicsView):
 
 
 class PathwayCard(QWidget):
-    def __init__(self,model:PathwayModel,pathway_opener=None,parent=None):
+    def __init__(self,model:PathwayModel,pathway_opener=None,protein_opener=None,parent=None):
         super().__init__(parent);self.model=model
         layout=QVBoxLayout(self);heading=QLabel(f"<h2>{model.title}</h2><p>{model.reference.pathway_id} · {model.reference.organism_code or 'Reference map'} · snapshot {model.reference.snapshot_id}</p>")
         heading.setWordWrap(True);layout.addWidget(heading)
@@ -63,11 +76,13 @@ class PathwayCard(QWidget):
         for button in (self.zoom_in,self.zoom_out,self.fit,self.reset):controls.addWidget(button)
         controls.addStretch();layout.addLayout(controls)
         splitter=QSplitter();self.view=PathwayGraphicsView();splitter.addWidget(self.view)
-        panels=QTabWidget();self.info=QLabel();self.info.setWordWrap(True);self.component_page=QWidget();component_layout=QVBoxLayout(self.component_page);self.component_filter=QLineEdit();self.component_filter.setPlaceholderText("Filter documented components");self.components=QTableWidget();self.components.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection);component_layout.addWidget(self.component_filter);component_layout.addWidget(self.components);self.details=QLabel("Select a component or graphical element.");self.details.setWordWrap(True);self.relations=QTableWidget();self.reactions=QTableWidget();self.hierarchy=QTableWidget()
+        panels=QTabWidget();self.info=QLabel();self.info.setWordWrap(True);self.component_page=QWidget();component_layout=QVBoxLayout(self.component_page);self.component_filter=QLineEdit();self.component_filter.setPlaceholderText("Filter documented components");self.open_protein=QPushButton("Open selected protein in Protein Explorer");self.components=QTableWidget();self.components.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection);component_layout.addWidget(self.component_filter);component_layout.addWidget(self.open_protein);component_layout.addWidget(self.components);self.details=QLabel("Select a component or graphical element.");self.details.setWordWrap(True);self.relations=QTableWidget();self.reactions=QTableWidget();self.hierarchy=QTableWidget()
         panels.addTab(self.info,"Pathway Information");panels.addTab(self.component_page,"Components");panels.addTab(self.hierarchy,"Hierarchy");panels.addTab(self.relations,"Relations");panels.addTab(self.reactions,"Reactions");panels.addTab(self.details,"Selected Entity");splitter.addWidget(panels);splitter.setStretchFactor(0,3);splitter.setStretchFactor(1,2);layout.addWidget(splitter)
         self.view.show_model(model);self._populate();self.zoom_in.clicked.connect(lambda:self.view.zoom(1.25));self.zoom_out.clicked.connect(lambda:self.view.zoom(.8));self.fit.clicked.connect(self.view.fit);self.reset.clicked.connect(self.view.reset_view)
         self.view.element_selected.connect(self.select_graphic);self.components.cellClicked.connect(self.select_component);self.component_filter.textChanged.connect(self.filter_components)
         if pathway_opener:self.hierarchy.cellDoubleClicked.connect(lambda row,_:pathway_opener(PathwayRef(model.reference.source,self.hierarchy.item(row,1).text(),model.reference.organism_code,model.reference.tax_id,model.reference.snapshot_id,model.reference.project_context,model.reference.experimental_context)))
+        if protein_opener:self.open_protein.clicked.connect(lambda:protein_opener(self.model,self.components.item(self.components.currentRow(),0).data(Qt.ItemDataRole.UserRole)) if self.components.currentRow()>=0 else None)
+        else:self.open_protein.setEnabled(False)
     def _populate(self):
         p=self.model.provenance;limits="<br>".join(self.model.limitations) or "None recorded"
         self.info.setText(f"<b>Source:</b> {self.model.reference.source}<br><b>Version:</b> {p.get('version','Unknown')}<br><b>Snapshot:</b> {self.model.reference.snapshot_id}<br><b>Taxonomy ID:</b> {self.model.reference.tax_id or 'Unknown'}<br><b>Summary:</b> {p.get('summary') or 'Unavailable'}<br><b>Structure:</b> {'Available' if self.model.kgml_path or self.model.relations or self.model.reactions else 'Unavailable'}<br><b>Official diagram:</b> {'Available' if self.model.image_path else 'Unavailable'}<br><b>License:</b> {p.get('license','Unknown')}<br><b>Limitations:</b> {limits}")
@@ -114,6 +129,7 @@ class PathwayCard(QWidget):
 
 class PathwayExplorerPage(QWidget):
     database_manager_requested=Signal()
+    protein_requested=Signal(object)
     def __init__(self,database_manager,parent=None):
         super().__init__(parent);self.manager=database_manager;self.project=None;self.repository=None;self.repositories={};self._workers={};self._cards={};self._refs={};self._history=[];self._history_index=-1;self._restoring=False;self._requested_key=""
         layout=QVBoxLayout(self);bar=QHBoxLayout();self.back=QPushButton("Back");self.forward=QPushButton("Forward");self.query=QLineEdit();self.query.setPlaceholderText("Pathway identifier, name, category, gene or protein");self.source=QComboBox();self.source.addItem("All Sources","");self.source.addItem("KEGG","KEGG");self.source.addItem("Reactome","Reactome");self.organism=QComboBox();self.category=QLineEdit();self.category.setPlaceholderText("Category or parent pathway filter");self.exact=QComboBox();self.exact.addItem("Exact and partial matches",False);self.exact.addItem("Exact matches",True);self.search_button=QPushButton("Search");self.open_button=QPushButton("Open Selected Pathway")
@@ -165,13 +181,28 @@ class PathwayExplorerPage(QWidget):
         if old is None:return
         index=self.cards.indexOf(old)
         if index<0:return
-        card=PathwayCard(model,self.open_reference);self.cards.removeTab(index);old.deleteLater();self.cards.insertTab(index,card,model.reference.pathway_id);self._cards[token]=card
+        card=PathwayCard(model,self.open_reference,self._open_protein);self.cards.removeTab(index);old.deleteLater();self.cards.insertTab(index,card,model.reference.pathway_id);self._cards[token]=card
         if token==self._requested_key:self.cards.setCurrentIndex(index)
         self._persist()
     def _failed(self,message,token):
         widget=self._cards.get(token)
         if isinstance(widget,QLabel):widget.setText(message)
         self.status.setText(message)
+    def _open_protein(self,model,entity_id):
+        from ..core.protein_explorer import BiologicalIdentity
+        entity=next((item for item in model.entities if item.entity_id==entity_id),None)
+        if not entity:return
+        accession=str(entity.attributes.get("uniprot_accession","")).strip()
+        if not accession:return
+        isoform=accession if "-" in accession else "";kind="isoform" if isoform else "protein";identifiers={"uniprot_accession":(accession,),"original_id":(entity.original_identifier,)}
+        self.protein_requested.emit(BiologicalIdentity(
+            key="|".join((model.reference.tax_id, kind, accession.casefold(), model.reference.snapshot_id)),
+            entity_type=kind, resolution_state=entity.resolution_state,
+            tax_id=model.reference.tax_id, organism="Homo sapiens",
+            source_row=entity.original_identifier, dataset="Reactome native graph entity",
+            identifiers=identifiers, mapping_source="Reactome native graph",
+            description=entity.name,
+            context={"project":str(self.project.root) if self.project else "","source_module":"pathway_explorer","source_run_id":model.reference.snapshot_id,"snapshot":model.reference.snapshot_id,"source_record":{"pathway_id":model.reference.pathway_id,"reactome_entity_id":entity.original_identifier}}))
     def _close_tab(self,index):
         widget=self.cards.widget(index);key=next((key for key,value in self._cards.items() if value is widget),None);self.cards.removeTab(index)
         if key:self._cards.pop(key,None);self._refs.pop(key,None)

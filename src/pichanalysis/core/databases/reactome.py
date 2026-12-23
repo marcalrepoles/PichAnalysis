@@ -11,20 +11,22 @@ class ReactomeDownloadCancelled(RuntimeError):
 class ReactomeProvider:
  def __init__(self,retries=3,timeout=60):self.retries=retries;self.timeout=timeout
  def download(self,name:str,destination:Path,progress=None,cancel_requested=None)->dict:
+  return self.download_url(f"{BASE_URL}/{name}",destination,name,progress,cancel_requested)
+ def download_url(self,url:str,destination:Path,name:str|None=None,progress=None,cancel_requested=None)->dict:
   error=None
   for attempt in range(self.retries+1):
    part=destination.with_name(destination.name+".part")
    try:
     if cancel_requested and cancel_requested():raise ReactomeDownloadCancelled("Reactome Core Data download was canceled.")
-    req=urllib.request.Request(f"{BASE_URL}/{name}",headers={"User-Agent":"PichAnalysis/0.1"});digest=hashlib.sha256();size=0
+    req=urllib.request.Request(url,headers={"User-Agent":"PichAnalysis/0.1"});digest=hashlib.sha256();size=0
     with urllib.request.urlopen(req,timeout=self.timeout) as response,part.open("wb") as out:
      total=int(response.headers.get("Content-Length",0));
      while True:
       if cancel_requested and cancel_requested():raise ReactomeDownloadCancelled("Reactome Core Data download was canceled.")
       chunk=response.read(1024*1024)
       if not chunk:break
-      out.write(chunk);digest.update(chunk);size+=len(chunk);progress and progress(name,size,total)
-    os.replace(part,destination);return {"name":name,"source":f"{BASE_URL}/{name}","file_size":size,"sha256":digest.hexdigest()}
+      out.write(chunk);digest.update(chunk);size+=len(chunk);progress and progress(name or destination.name,size,total)
+    os.replace(part,destination);return {"name":name or destination.name,"source":url,"source_url":url,"file_size":size,"sha256":digest.hexdigest()}
    except ReactomeDownloadCancelled:
     part.unlink(missing_ok=True);raise
    except (OSError,urllib.error.URLError) as exc:
