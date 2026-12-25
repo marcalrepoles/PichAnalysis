@@ -32,6 +32,29 @@ def test_history_a_b_a_and_incomplete(tmp_path):
  (project.root/"analyses/KEGG/runs/broken").mkdir();
  try:read_kegg_outputs(project,"broken");assert False
  except RuntimeError:pass
+
+def test_pathway_selection_uses_recorded_snapshot_without_kgml(tmp_path):
+ app()
+ project=create_project(tmp_path,"PathwayHistory")
+ _write_run(project.root,"historic","Pathway")
+ run=project.root/"analyses/KEGG/runs/historic"
+ (run/"metadata.json").write_text(json.dumps({"run_id":"historic","snapshot_id":"old"}),encoding="utf-8")
+ manager=Manager()
+ manager.snapshots_root=tmp_path/"snapshots"
+ for name,color in (("old","red"),("current","blue")):
+  folder=manager.snapshots_root/name/"images"
+  folder.mkdir(parents=True)
+  image=QImage(10,10,QImage.Format.Format_RGB32)
+  image.fill(QColor(color))
+  assert image.save(str(folder/"hsa00010.png"))
+ manager.active_snapshot=lambda:manager.snapshots_root/"current"
+ page=KEGGPage(manager)
+ page.show_outputs(read_kegg_outputs(project,"historic"))
+ page.frequency.cellDoubleClicked.emit(0,0)
+ assert page.tabs.currentWidget() is page.viewer
+ assert page.overlay.pixelColor(0,0)==QColor("red")
+ assert not page.export.isEnabled()
+ assert "No matching frozen KGML coordinates" in page.resource_status.text()
 def test_target_background_cancel_and_continue(monkeypatch):
  app();window=MainWindow();window.kegg_worker=object();calls=[];monkeypatch.setattr(window,"_run_kegg",lambda p,allow=False:calls.append((p,allow)));monkeypatch.setattr(window.analyses_page.kegg_page,"set_running",lambda x:None)
  monkeypatch.setattr(window,"_confirm_target_adjustment",lambda n:False);window._kegg_failed("2 target KEGG gene(s) are outside","",{"x":1});assert calls==[]

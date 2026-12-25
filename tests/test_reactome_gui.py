@@ -47,7 +47,7 @@ def project_fixture(tmp_path, human=True, presence=True):
     return project
 
 
-def reactome_source(root):
+def reactome_source(root, reference_member=False):
     root.mkdir()
     values = {
         "ReactomePathways.txt": "R-HSA-1\tPathway one\tHomo sapiens\n",
@@ -57,14 +57,16 @@ def reactome_source(root):
         "humanPathwaysWithDiagrams.txt": "R-HSA-1\n",
         "pathway2summation.txt": "R-HSA-1\tSummary\n",
     }
+    if reference_member:
+        values["UniProt2Reactome.txt"] += "U2\tR-HSA-1\thttps://x\tPathway one\tIEA\tHomo sapiens\n"
     for name, value in values.items():
         (root / name).write_text(value, encoding="utf-8")
     return root
 
 
-def ready_manager(tmp_path):
+def ready_manager(tmp_path, reference_member=False):
     manager = DatabaseManager(tmp_path / "databases")
-    snapshot = manager.reactome.install_from_directory(reactome_source(tmp_path / "source"))
+    snapshot = manager.reactome.install_from_directory(reactome_source(tmp_path / "source", reference_member))
     manifest = manager.reactome.manifest(snapshot)
     manifest["release_version"] = "97"
     manager.reactome._write_manifest(snapshot, manifest)
@@ -274,9 +276,10 @@ def test_main_window_target_background_cancel_and_continue(app, tmp_path, monkey
 
 def test_python_r_gui_end_to_end_smoke(app, tmp_path):
     project = project_fixture(tmp_path)
-    manager = ready_manager(tmp_path)
+    manager = ready_manager(tmp_path, reference_member=True)
     page = ReactomePage(manager)
     page.set_project(project)
+    page.target.setCurrentIndex(page.target.findData("A-specific"))
     page.minimum.setValue(1)
     page.fdr.setValue(0.05)
     page.top_n.setValue(20)

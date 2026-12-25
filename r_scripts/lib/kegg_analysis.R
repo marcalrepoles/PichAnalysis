@@ -8,6 +8,12 @@ map_catalog_kegg<-function(catalog,ncbi_map,uniprot_map,policy="unique-only"){
   values<-if(length(candidates))candidates else NA_character_
   for(k in values)rows[[length(rows)+1]]<-data.frame(source_row=r$source_row,original_id=r$original_id,uniprot_accession=r$uniprot_accession,gene_symbol=r$gene_symbol,ncbi_gene_id=r$ncbi_gene_id,kegg_gene_id=k,mapping_source=source,mapping_status=status,candidate_count=length(candidates),included_in_analysis=included,exclusion_reason=if(included)""else if(status=="unmapped")"No stable identifier mapped to KEGG"else"Ambiguous mapping excluded by policy",stringsAsFactors=FALSE)
  }
+ if (!length(rows)) {
+  return(data.frame(source_row=integer(), original_id=character(), uniprot_accession=character(),
+   gene_symbol=character(), ncbi_gene_id=character(), kegg_gene_id=character(),
+   mapping_source=character(), mapping_status=character(), candidate_count=integer(),
+   included_in_analysis=logical(), exclusion_reason=character()))
+ }
  do.call(rbind,rows)
 }
 kegg_frequency<-function(target_genes,links,pathways){pairs<-unique(links[links$gene_id%in%target_genes,,drop=FALSE]);if(!nrow(pairs))return(merge(data.frame(pathway_id=character(),gene_count=integer(),gene_fraction=numeric(),genes=character()),pathways[0,,drop=FALSE],by="pathway_id",all.x=TRUE));counts<-aggregate(gene_id~pathway_id,pairs,function(x)length(unique(x)));names(counts)[2]<-"gene_count";counts$gene_fraction<-counts$gene_count/length(unique(target_genes));counts$genes<-vapply(counts$pathway_id,function(p)paste(sort(unique(pairs$gene_id[pairs$pathway_id==p])),collapse=";"),character(1));merged<-merge(counts,pathways,by="pathway_id",all.x=TRUE);merged[order(-merged$gene_count,merged$pathway_id),,drop=FALSE]

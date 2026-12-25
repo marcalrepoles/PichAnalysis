@@ -92,6 +92,8 @@ row <- enrichment[enrichment$Reactome_ID == "R-HSA-1", ]
 expected <- phyper(row$Target_count-1, row$Background_count, row$Background_size-row$Background_count, row$Target_size, lower.tail=FALSE)
 check(isTRUE(all.equal(row$p_value, expected)), "26 hypergeometric")
 minimum <- reactome_enrichment(membership, target, default_background, minimum_overlap=2)
+degenerate <- reactome_enrichment(membership, default_background, default_background, minimum_overlap=1)
+stopifnot(nrow(degenerate$tested) == 0, all(is.na(degenerate$excluded$FDR)))
 check(all(minimum$tested$Target_count >= 2) && all(minimum$excluded$Target_count < 2), "27 minimum overlap")
 check(isTRUE(all.equal(enrichment$FDR, p.adjust(enrichment$p_value, "BH"))), "28 BH correction")
 check(nrow(enrichment[enrichment$FDR < 0, , drop=FALSE]) == 0, "29 zero significant valid")

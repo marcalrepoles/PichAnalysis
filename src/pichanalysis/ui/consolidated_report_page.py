@@ -1,5 +1,6 @@
 """Explicit, offline builder and history viewer for Consolidated Reports."""
 from __future__ import annotations
+from .dialog_folders import remembered_file
 
 from PySide6.QtCore import QThread, Qt, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
@@ -342,8 +343,8 @@ class ConsolidatedReportPage(QWidget):
             from pathlib import Path
             destination = Path(parent) / report_id
         else:
-            name, _ = QFileDialog.getSaveFileName(self, f"Export report {kind.upper()}",
-                f"{report_id}.{kind}", f"{kind.upper()} files (*.{kind})")
+            name, _ = remembered_file(self, "report_export", f"Export report {kind.upper()}",
+                f"{report_id}.{kind}", f"{kind.upper()} files (*.{kind})", save=True)
             if not name:
                 return
             from pathlib import Path

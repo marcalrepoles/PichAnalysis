@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 from PySide6.QtCore import Qt, QSortFilterProxyModel, Signal
 from PySide6.QtGui import QPixmap, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTabWidget, QTableView,
     QTextEdit, QVBoxLayout, QWidget)
 
@@ -15,6 +15,7 @@ from ..core import experiment_comparison as comparison
 from ..core.differential_analysis import list_runs as list_differential_runs
 from ..core.presence_analysis import list_presence_runs
 from ..core.importer import read_table, xlsx_sheets
+from .analysis_layout import scrollable_configuration
 
 
 class FilterProxy(QSortFilterProxyModel):
@@ -304,6 +305,15 @@ class ExperimentComparisonPage(QWidget):
     biological_context_requested = Signal(str, str, str, object)
     derived_target_requested = Signal(object)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "source_layout"):
+            minimum_width = sum(self.source_layout.itemAt(i).widget().minimumSizeHint().width()
+                                for i in range(self.source_layout.count()))
+            direction = (QBoxLayout.Direction.LeftToRight if self.width() >= minimum_width + 64
+                         else QBoxLayout.Direction.TopToBottom)
+            self.source_layout.setDirection(direction)
+
     def protein_explorer_record(self):
         widget=self.tabs.currentWidget() if hasattr(self,"tabs") else None
         return widget.selected_record() if isinstance(widget,ResultTable) else None
@@ -343,8 +353,17 @@ class ExperimentComparisonPage(QWidget):
         self.status.setWordWrap(True)
         setup = QWidget()
         form = QFormLayout(setup)
-        form.addRow("Dataset A", self.source_a)
-        form.addRow("Dataset B", self.source_b)
+        sources = QWidget()
+        self.source_layout = QBoxLayout(QBoxLayout.Direction.TopToBottom, sources)
+        self.source_layout.setContentsMargins(0, 0, 0, 0)
+        for title, source in (("Dataset A", self.source_a), ("Dataset B", self.source_b)):
+            panel = QWidget()
+            panel_layout = QVBoxLayout(panel)
+            panel_layout.setContentsMargins(0, 0, 0, 0)
+            panel_layout.addWidget(QLabel(title))
+            panel_layout.addWidget(source)
+            self.source_layout.addWidget(panel, 1)
+        form.addRow(sources)
         form.addRow("Comparison identity", self.comparison_type)
         form.addRow("Mapping", self.mapping_label)
         form.addRow(self.mapping_button)
@@ -361,11 +380,19 @@ class ExperimentComparisonPage(QWidget):
         form.addRow(self.comparable)
         form.addRow("Contrast B orientation", self.orientation_b)
         form.addRow(self.orientation_confirmed)
+        def update_differential_options():
+            comparing = bool(self.differential_a.currentData() and self.differential_b.currentData())
+            for control in (self.match_a, self.match_b, self.comparable, self.orientation_b,
+                            self.orientation_confirmed):
+                form.setRowVisible(control, comparing)
+        self.differential_a.currentIndexChanged.connect(update_differential_options)
+        self.differential_b.currentIndexChanged.connect(update_differential_options)
+        update_differential_options()
         form.addRow(self.compare_button)
         form.addRow(self.storage)
         form.addRow(self.status)
         self.tabs = QTabWidget()
-        self.tabs.addTab(setup, "Setup")
+        self.tabs.addTab(scrollable_configuration(setup, self.compare_button), "Setup")
         self.summary = QLabel("No comparison loaded.")
         self.summary.setWordWrap(True)
         self.tabs.addTab(self.summary, "Summary")

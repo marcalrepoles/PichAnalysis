@@ -17,7 +17,8 @@ def _registry(state):
             lambda project, name=module: list(state[name]),
             lambda project, run_id, name=module: {
                 "run_root": project.root / "analyses" / name / "runs" / run_id,
-                "metadata": {"run_id": run_id, "snapshot_id": state[name][run_id]["snapshot"]},
+                "metadata": {"run_id": run_id, "snapshot_id": state[name][run_id]["snapshot"],
+                             "completion_status": state[name][run_id].get("completion_status")},
                 "tables": {"records": state[name][run_id]["frame"]}},
             ("records",)))
     return registry
@@ -84,10 +85,21 @@ def test_rebuild_stale_and_corrupt_index(tmp_path):
     refreshed = open_cross_module_index(project, registry)
     assert any(row["run_id"] == "second" for row in refreshed.search("P2"))
     manifest = json.loads((project.root / "analyses/integration/cross_module_index_manifest.json").read_text())
-    assert manifest["schema_version"] == 1
+    assert manifest["schema_version"] == 2
     assert {run["snapshot"] for run in manifest["runs"]} == {"X", "Y"}
     refreshed.path.write_bytes(b"not SQLite")
     rebuilt = open_cross_module_index(project, registry)
     assert rebuilt.healthy()
     with sqlite3.connect(rebuilt.path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM records").fetchone()[0] == 2
+
+
+def test_partial_run_is_reported_without_publishing_matches(tmp_path):
+    project = create_project(tmp_path, "integration")
+    frame = _frame(("ROW000001", "1", "P1", "P1", "", ""))
+    state = {"alpha": {"complete": {"snapshot": "X", "frame": frame}},
+             "beta": {"partial": {"snapshot": "Y", "frame": frame, "completion_status": "Partial"}}}
+    index = open_cross_module_index(project, _registry(state))
+    records = index.search("P1")
+    assert [record["run_id"] for record in records] == ["complete"]
+    assert index.run_status("beta", "partial")[0] == "Partial"

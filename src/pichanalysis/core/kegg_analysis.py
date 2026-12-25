@@ -8,6 +8,7 @@ from .database_manager import DatabaseManager
 from .go_analysis import available_sets,select_set
 from .organism import get_organism
 from .project import Project
+from .resources import analysis_graphs
 
 @dataclass(frozen=True)
 class KEGGReadiness: ready:bool; reason:str
@@ -51,7 +52,9 @@ def prepare_kegg_arguments(project:Project,manager:DatabaseManager,*,target_sele
 
 def read_kegg_outputs(project:Project,run_id:str|None=None)->KEGGOutputs:
     base=project.root/"analyses/KEGG";root=base/"runs"/run_id if run_id else base
-    try:return KEGGOutputs(pd.read_csv(root/"mapping/kegg_mapping.csv"),pd.read_csv(root/"frequency/kegg_pathway_frequency.csv"),pd.read_csv(root/"enrichment/kegg_pathway_all.csv"),pd.read_csv(root/"summary.csv"),json.loads((root/("metadata.json" if run_id else "latest_metadata.json")).read_text(encoding="utf-8")),tuple(sorted(root.glob("**/*.csv"))),tuple(sorted((root/"graphs").glob("*.png"))),root)
+    try:
+        metadata=json.loads((root/("metadata.json" if run_id else "latest_metadata.json")).read_text(encoding="utf-8"))
+        return KEGGOutputs(pd.read_csv(root/"mapping/kegg_mapping.csv"),pd.read_csv(root/"frequency/kegg_pathway_frequency.csv"),pd.read_csv(root/"enrichment/kegg_pathway_all.csv"),pd.read_csv(root/"summary.csv"),metadata,tuple(sorted(root.glob("**/*.csv"))),tuple(sorted(analysis_graphs(root,metadata,historical=bool(run_id)).glob("*.png"))),root)
     except (OSError,ValueError,json.JSONDecodeError) as error:raise RuntimeError(f"Invalid KEGG analysis results: {error}") from error
 def list_kegg_runs(project:Project)->list[str]:
     root=project.root/"analyses/KEGG/runs";return sorted(x.name for x in root.iterdir() if x.is_dir()) if root.is_dir() else []

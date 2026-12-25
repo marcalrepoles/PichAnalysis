@@ -1,4 +1,6 @@
 from __future__ import annotations
+from .analysis_layout import show_run_status
+from .scientific_table import scientific_item, size_scientific_headers
 
 from pathlib import Path
 import shutil
@@ -14,6 +16,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.database_manager import DatabaseManager
+from .protein_selection import ProteinSelection
+from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
+from .figure_preview import FigurePreview
 from ..core.organism import get_organism
 from ..core.project import Project
 from ..core.r_runtime import RRuntime
@@ -60,14 +65,14 @@ class ReactomePage(QWidget):
         self._diagram_pixmap = QPixmap()
         self._diagram_scale = 1.0
 
-        self.database = QLabel()
+        self.database = DatabaseDescription()
         self.database.setWordWrap(True)
         self.open_database = QPushButton("Open Database Manager")
         self.target = QComboBox()
         self.background = QComboBox()
         self.background_help = QLabel("Background represents the proteins that could have been observed in this experiment.")
         self.background_help.setWordWrap(True)
-        self.manual = QListWidget()
+        self.manual = ProteinSelection()
         self.manual.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         self.manual.setMinimumHeight(100)
         self.manual_help = QLabel("Select experimental entities by their stable source row. Used when Manual selection is chosen.")
@@ -150,6 +155,12 @@ class ReactomePage(QWidget):
         pathway_layout = QVBoxLayout(pathway_page)
         pathway_layout.addWidget(QLabel("Select pathway by Reactome ID"))
         pathway_layout.addWidget(self.pathway)
+        open_explorer = QPushButton("Open in Pathway Explorer")
+        open_explorer.clicked.connect(self._open_pathway_explorer)
+        pathway_layout.addWidget(open_explorer,0,Qt.AlignmentFlag.AlignLeft)
+        manage_diagrams = QPushButton("Manage pathway resources")
+        manage_diagrams.clicked.connect(self.open_database_requested)
+        pathway_layout.addWidget(manage_diagrams,0,Qt.AlignmentFlag.AlignLeft)
         pathway_layout.addWidget(self.pathway_members)
         self.diagram_status = QLabel("No pathway selected.")
         self.diagram_status.setWordWrap(True)
@@ -177,9 +188,8 @@ class ReactomePage(QWidget):
         self.hierarchy = QTableWidget()
 
         self.graph_choice = QComboBox()
-        self.graph_preview = QLabel("No plots are available for this run.")
+        self.graph_preview = FigurePreview("No plots are available for this run.")
         self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.graph_preview.setMinimumHeight(300)
         graph_page = QWidget()
         graph_layout = QVBoxLayout(graph_page)
         graph_layout.addWidget(self.graph_choice)
@@ -195,7 +205,8 @@ class ReactomePage(QWidget):
         history_layout.addStretch()
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(config, "Configuration")
+        compact_database_details(config.layout(), self.database, self.open_database, "Reactome")
+        self.tabs.addTab(scrollable_configuration(config, self.run_button), "Configuration")
         self.tabs.addTab(self.summary, "Summary")
         self.tabs.addTab(self.frequency, "Frequency")
         self.tabs.addTab(enrichment_page, "Enrichment")
@@ -237,6 +248,8 @@ class ReactomePage(QWidget):
         self.diagram_open.clicked.connect(lambda:self._show_diagram(self.pathway.currentData()))
         self.diagram_fit.clicked.connect(self._fit_diagram); self.diagram_actual.clicked.connect(lambda:self._set_diagram_scale(1.0)); self.diagram_zoom_out.clicked.connect(lambda:self._set_diagram_scale(self._diagram_scale/1.25)); self.diagram_zoom_in.clicked.connect(lambda:self._set_diagram_scale(self._diagram_scale*1.25)); self.diagram_export.clicked.connect(self._export_diagram)
         self.protein_pathways.cellDoubleClicked.connect(self._open_protein_pathway)
+        for table,key in ((self.frequency,"Reactome_ID"),(self.enrichment,"Reactome_ID"),(self.hierarchy,"child_pathway_id")):
+            table.cellDoubleClicked.connect(lambda row,_column,t=table,k=key:self._open_pathway_record(t,row,k))
         self.open_protein_diagram.clicked.connect(lambda:self._open_protein_pathway(self.protein_pathways.currentRow(),0))
 
     def set_project(self, project: Project | None) -> None:
@@ -320,15 +333,18 @@ class ReactomePage(QWidget):
             source = int(getattr(row, "source_row"))
             original = str(getattr(row, "original_id", ""))
             gene = str(getattr(row, "gene_symbol", ""))
-            item = QListWidgetItem(f"{source}: {gene} — {original}")
+            item = QListWidgetItem(" | ".join(str(value) for value in (
+                gene, getattr(row, "uniprot_accession", ""), getattr(row, "ncbi_gene_id", ""),
+                getattr(row, "protein_name", ""), original, f"Row {source}",
+            ) if pd.notna(value) and value != ""))
             item.setData(Qt.ItemDataRole.UserRole, source)
             self.manual.addItem(item)
         self._selection_changed()
 
     def _selection_changed(self) -> None:
         manual = self.target.currentData() == "Manual selection" or self.background.currentData() == "Manual selection"
-        self.manual.setEnabled(manual)
-        self.manual_help.setEnabled(manual)
+        self.manual.setVisible(manual)
+        self.manual_help.setVisible(manual)
 
     def parameters(self) -> dict:
         rows = tuple(int(item.data(Qt.ItemDataRole.UserRole)) for item in self.manual.selectedItems())
@@ -358,9 +374,10 @@ class ReactomePage(QWidget):
         table.setRowCount(len(frame))
         table.setColumnCount(len(frame.columns))
         table.setHorizontalHeaderLabels([str(column) for column in frame.columns])
+        size_scientific_headers(table)
         for row, values in enumerate(frame.itertuples(index=False, name=None)):
             for column, value in enumerate(values):
-                table.setItem(row, column, QTableWidgetItem("" if pd.isna(value) else str(value)))
+                table.setItem(row, column, scientific_item(value,frame.columns[column]))
 
     def _clear_results(self) -> None:
         self.outputs = None
@@ -384,6 +401,8 @@ class ReactomePage(QWidget):
         self._fill(self.hierarchy, hierarchy)
         self._show_enrichment()
         self.no_significant.setVisible(outputs.significant.empty)
+        note=outputs.metadata.get("enrichment_note")
+        self.no_significant.setText(note if isinstance(note,str) and note else "No pathways met the selected FDR threshold.")
 
         self.pathway.blockSignals(True)
         self.pathway.clear()
@@ -415,7 +434,7 @@ class ReactomePage(QWidget):
         self._show_pathway_members()
         self._show_protein_pathways()
         self._show_graph()
-        self.history_status.setText(f"Loaded Reactome run: {outputs.metadata.get('run_id', 'unknown')}")
+        show_run_status(self.history_status,"Reactome",outputs.run_root,outputs.metadata)
         for button in (self.export_table, self.export_workbook, self.open_folder):
             button.setEnabled(True)
         self.export_graph.setEnabled(self.graph_choice.count() > 0)
@@ -472,6 +491,25 @@ class ReactomePage(QWidget):
         identifier=str(frame.iloc[row]["Reactome_ID"]);index=self.pathway.findData(identifier)
         if index>=0:self.pathway.setCurrentIndex(index);self.tabs.setCurrentIndex(4)
 
+    def _open_pathway_record(self,table,row,key):
+        for column in range(table.columnCount()):
+            header=table.horizontalHeaderItem(column)
+            if header and header.text().replace(" ","_").casefold()==key.casefold():
+                item=table.item(row,column)
+                if item:
+                    index=self.pathway.findData(item.text())
+                    if index>=0:
+                        self.pathway.setCurrentIndex(index)
+                        self.tabs.setCurrentIndex(4)
+                return
+
+    pathway_requested = Signal(str, object)
+
+    def _open_pathway_explorer(self):
+        pathway_id = self.pathway.currentData()
+        if self.outputs and pathway_id:
+            self.pathway_requested.emit(str(pathway_id), self.outputs.metadata)
+
     def _show_graph(self) -> None:
         data = self.graph_choice.currentData()
         if not data or not data.get("png") or not Path(data["png"]).is_file():
@@ -479,7 +517,7 @@ class ReactomePage(QWidget):
             self.graph_preview.setText("No plots are available for this run.")
             return
         pixmap = QPixmap(str(data["png"]))
-        self.graph_preview.setPixmap(pixmap.scaled(900, 600, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        self.graph_preview.setPixmap(pixmap)
 
     def _refresh_history(self, selected: str | None = None) -> None:
         self.history.blockSignals(True)

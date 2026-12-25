@@ -1,5 +1,5 @@
 from __future__ import annotations
-from .resources import r_script, r_scripts_dir
+from .resources import r_script, r_scripts_dir, analysis_graphs
 
 import json
 import shutil
@@ -108,7 +108,7 @@ def read_mitocarta_outputs(project:Project,run_id:str|None=None)->MitoCartaOutpu
     missing=[str(path) for path in files.values() if not path.is_file()]
     if missing:raise MissingMitoCartaOutputError("Missing expected output: "+", ".join(missing))
     try:
-        frames=[pd.read_csv(files[name]) for name in ("mapping","ambiguous","unmapped","membership","coverage","overall","sub_frequency","sub_all","sub_sig","path_frequency","path_all","path_sig","path_excluded","summary")];metadata=json.loads(metadata_path.read_text(encoding="utf-8"));graphs=tuple(sorted((root/"graphs").glob("*.*")))
+        frames=[pd.read_csv(files[name]) for name in ("mapping","ambiguous","unmapped","membership","coverage","overall","sub_frequency","sub_all","sub_sig","path_frequency","path_all","path_sig","path_excluded","summary")];metadata=json.loads(metadata_path.read_text(encoding="utf-8"));graphs=tuple(sorted(analysis_graphs(root,metadata,historical=bool(run_id)).glob("*.*")))
         return MitoCartaOutputs(*frames,metadata,graphs,files["workbook"],root,project.root/"scripts"/"runs"/f"{metadata['run_id']}_mitocarta")
     except (OSError,ValueError,KeyError,json.JSONDecodeError) as exc:raise MissingMitoCartaOutputError(f"Missing expected output: invalid MitoCarta results ({exc}).") from exc
 

@@ -1,5 +1,5 @@
 from __future__ import annotations
-from .resources import r_script, r_scripts_dir
+from .resources import r_script, r_scripts_dir, analysis_graphs
 
 import json
 import shutil
@@ -206,12 +206,12 @@ def read_reactome_outputs(project: Project, run_id: str | None = None) -> Reacto
         "workbook": root / "Reactome_analysis.xlsx",
     }
     missing = [str(path) for path in expected.values() if not path.is_file()]
-    graphs = tuple(sorted(path for path in (root / "graphs").glob("*.*") if path.suffix.lower() in {".png", ".pdf"}))
     if missing:
         detail = ", ".join(missing)
         raise MissingReactomeOutputError(f"Missing expected output: {detail}")
     try:
         metadata = json.loads(expected["metadata"].read_text(encoding="utf-8"))
+        graphs = tuple(sorted(path for path in analysis_graphs(root, metadata, historical=bool(run_id)).glob("*.*") if path.suffix.lower() in {".png", ".pdf"}))
         ancestry_path = root / "pathways" / "pathway_ancestry.csv"
         excluded_path = root / "enrichment" / "enrichment_excluded.csv"
         return ReactomeOutputs(

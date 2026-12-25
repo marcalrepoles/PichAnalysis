@@ -24,8 +24,15 @@ overall<-overall_mitocarta_enrichment(membership,c("NCBI:1"),c("NCBI:1","NCBI:3"
 check(!is.na(overall$p_value)&&overall$alternative=="greater","17 Fisher")
 check(is.infinite(overall$odds_ratio),"18 infinite odds ratio")
 zero_or<-overall_mitocarta_enrichment(membership,c("NCBI:3"),c("NCBI:1","NCBI:3"));check(zero_or$odds_ratio==0,"19 zero odds ratio")
+degenerate<-overall_mitocarta_enrichment(membership,c("NCBI:1","NCBI:3"),c("NCBI:1","NCBI:3"))
+check(degenerate$status=="Not estimable" && is.na(degenerate$odds_ratio) && is.na(degenerate$p_value),"Empty reference is not estimable")
 sub<-data.frame(Subcompartment=c("matrix","matrix","MIM","IMS"),gene_symbol=c("A","B","B","F"),stringsAsFactors=FALSE)
 target_mito<-membership[membership$canonical_gene_key%in%c("NCBI:1","NCBI:2"),];background_mito<-membership[membership$is_mitocarta,]
+check(nrow(annotation_enrichment(sub,target_mito,target_mito,"Subcompartment",1)$tested)==0,"Identical annotation target and background are not testable")
+reference_row <- target_mito[1,,drop=FALSE]
+reference_row$canonical_gene_key <- "NCBI:6"
+reference_row$gene_symbol <- "F"
+background_mito <- rbind(background_mito, reference_row)
 check(sum(sub$gene_symbol=="B")==2,"20 multiple subcompartments")
 sf<-annotation_frequency(sub,target_mito,"Subcompartment");check(sf$Gene_count[sf$Subcompartment=="matrix"]==2,"21 sub frequency")
 se<-annotation_enrichment(sub,target_mito,background_mito,"Subcompartment",1)$tested;check(nrow(se)>=2&&all(!is.na(se$p_value)),"22 sub enrichment")

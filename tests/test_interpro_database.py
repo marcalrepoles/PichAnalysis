@@ -113,6 +113,11 @@ def test_incomplete_set_records_state_and_resume_uses_completed_cache(tmp_path):
     assert manifest["pending_accessions"]==["EMPTY"]
     calls_before=provider.calls.count(("P1","interpro")),provider.calls.count(("P1","pfam"))
     provider.fail=None
+    before_retry=len(provider.calls)
+    staging=database.resume_annotation_set(project,"resume",failed_only=True)
+    assert staging.parent.name=="staging"
+    assert provider.calls[before_retry:]==[("BAD","interpro"),("BAD","pfam")]
+    assert database.incomplete_annotation_sets(project)[0]["pending_accessions"]==["EMPTY"]
     root=database.resume_annotation_set(project,"resume")
     assert root.name=="resume" and database.validate_annotation_set(project,"resume")
     assert (provider.calls.count(("P1","interpro")),provider.calls.count(("P1","pfam")))==calls_before

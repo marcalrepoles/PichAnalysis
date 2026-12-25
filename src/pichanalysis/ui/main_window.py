@@ -23,6 +23,7 @@ from ..core.mapping_analysis import (
 from ..core.organism import get_organism, has_biological_results, set_organism
 from ..core.go_analysis import export_go, prepare_go_arguments, read_go_outputs
 from ..core.kegg_analysis import prepare_kegg_arguments,read_kegg_outputs
+from .dialog_folders import remembered_file
 from ..core.reactome_analysis import ReactomeParameters
 from ..core.mitocarta_analysis import MitoCartaParameters
 from ..core.interpro_pfam_analysis import InterProPfamParameters
@@ -118,6 +119,8 @@ class MainWindow(QMainWindow):
         self.navigation.setCurrentRow(0)
         self.project_page.new_button.clicked.connect(self._new_project)
         self.project_page.open_button.clicked.connect(self._open_project)
+        self.project_page.recent_open_requested.connect(self._open_recent_project)
+        self.project_page.recent_relocate_requested.connect(self._locate_recent_project)
         self.project_page.folder_button.clicked.connect(self._open_folder)
         self.project_page.close_button.clicked.connect(self._close_project);self.project_page.rename_button.clicked.connect(self._rename_project);self.project_page.copy_button.clicked.connect(self._copy_project);self.project_page.move_button.clicked.connect(self._move_project);self.project_page.backup_button.clicked.connect(self._backup_project);self.project_page.restore_button.clicked.connect(self._restore_project_backup);self.project_page.audit_button.clicked.connect(self._audit_project)
         self.data_page.import_button.clicked.connect(self._import_data)
@@ -143,9 +146,11 @@ class MainWindow(QMainWindow):
         kegg=self.analyses_page.kegg_page
         kegg.run_requested.connect(self._run_kegg)
         kegg.open_database_requested.connect(lambda:self.navigation.setCurrentRow(3))
+        kegg.pathway_requested.connect(lambda pathway,meta:self._open_analysis_pathway("KEGG",pathway,meta))
         reactome=self.analyses_page.reactome_page
         reactome.run_requested.connect(self._run_reactome)
         reactome.open_database_requested.connect(lambda:self.navigation.setCurrentRow(3))
+        reactome.pathway_requested.connect(lambda pathway,meta:self._open_analysis_pathway("Reactome",pathway,meta))
         mitocarta=self.analyses_page.mitocarta_page
         mitocarta.run_requested.connect(self._run_mitocarta)
         mitocarta.open_database_requested.connect(lambda:self.navigation.setCurrentRow(3))
@@ -162,6 +167,24 @@ class MainWindow(QMainWindow):
         mtdna_page.run_requested.connect(self._run_mtdna)
         mtdna_page.open_database_requested.connect(lambda:self.navigation.setCurrentRow(3))
         self._set_project_enabled(False)
+
+    def _open_analysis_pathway(self, source, pathway_id, metadata):
+        if not self.project:
+            return
+        snapshot=metadata.get("snapshot_id")
+        if not snapshot:
+            QMessageBox.information(self,"Pathway snapshot unavailable","This run has no recorded pathway database snapshot.")
+            return
+        try:
+            self.pathway_explorer_page.open_pathway(
+                source,pathway_id,snapshot=str(snapshot),project_context=str(self.project.root),
+                experimental_context={"source_module":source.lower(),"source_run_id":metadata.get("run_id"),
+                                      "snapshot":snapshot,"source_record":{"pathway_id":pathway_id}},
+            )
+        except (LookupError, ValueError, OSError, RuntimeError) as error:
+            QMessageBox.warning(self,"Pathway unavailable",str(error))
+            return
+        self.navigation.setCurrentRow(5)
 
     def _set_project_enabled(self, enabled: bool) -> None:
         self.data_page.import_button.setEnabled(enabled)
@@ -196,8 +219,8 @@ class MainWindow(QMainWindow):
         target=next((str(record.get(name,"")) for name in ("uniprot_accession","ncbi_gene_id","gene_symbol","original_identifier","original_id","feature_id") if record.get(name)),"")
         self.analyses_page.open_analysis_target(module,run_id,target,str(context.get("source_result_type", "")),str(record.get("source_row", "")))
 
-    def closeEvent(self, event: QCloseEvent) -> None:
-        if ((self.mapping_worker and self.mapping_worker.isRunning()) or
+    def _operation_in_progress(self) -> bool:
+        return bool((self.mapping_worker and self.mapping_worker.isRunning()) or
                 (self.presence_worker and self.presence_worker.isRunning()) or
                 (self.go_worker and self.go_worker.isRunning()) or (self.kegg_worker and self.kegg_worker.isRunning()) or
                 (self.reactome_worker and self.reactome_worker.isRunning()) or
@@ -213,7 +236,10 @@ class MainWindow(QMainWindow):
                 self.analyses_page.proteomics_qc_page.is_running() or
                 self.analyses_page.differential_analysis_page.is_running() or self.protein_explorer_page.is_running() or
                 self.pathway_explorer_page.is_running() or self.interaction_network_page.is_running() or
-                self.database_manager_page.is_running() or self.report_page.is_running()):
+                self.database_manager_page.is_running() or self.report_page.is_running())
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._operation_in_progress():
             QMessageBox.information(
                 self, "Operation in progress",
                 "Wait for the current analysis or database download before closing PichAnalysis.",
@@ -235,11 +261,13 @@ class MainWindow(QMainWindow):
             self.logger.addHandler(handler)
 
     def _activate_project(self, project: Project, event: str) -> None:
+        previous = self.project.root if self.project and event in {"Project renamed", "Project moved"} else None
         self.project = project
         self.runtime.set_project(project.root)
         self._configure_log()
         self.logger.info(event)
         self.project_page.show_project(project)
+        self.project_page.remember_project(project, previous)
         self._set_project_enabled(True)
         self._restore_data()
         self.analyses_page.set_project(project)
@@ -262,6 +290,17 @@ class MainWindow(QMainWindow):
         try:
             if (project.root/"analyses"/"GO"/"latest_metadata.json").is_file(): self.analyses_page.go_page.show_outputs(read_go_outputs(project))
         except RuntimeError: self.logger.exception("Could not restore GO results")
+        from ..core.interpro_pfam_analysis import read_interpro_pfam_outputs
+
+        for folder,page,reader in (
+            ("KEGG",self.analyses_page.kegg_page,read_kegg_outputs),
+            ("InterPro_Pfam",self.analyses_page.interpro_pfam_page,read_interpro_pfam_outputs),
+        ):
+            if (project.root/"analyses"/folder/"latest_metadata.json").is_file():
+                try:
+                    page.show_outputs(reader(project))
+                except RuntimeError:
+                    self.logger.exception("Could not restore %s results",folder)
 
     def _restore_data(self) -> None:
         if not self.project:
@@ -298,7 +337,7 @@ class MainWindow(QMainWindow):
         name, accepted = QInputDialog.getText(self, "New project", "Project name:")
         if not accepted or not name.strip():
             return
-        parent = QFileDialog.getExistingDirectory(self, "Choose the folder where the project will be created")
+        parent = self._choose_project_folder("create", "Choose the folder where the project will be created")
         if not parent:
             return
         try:
@@ -307,11 +346,40 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Could not create project", str(error))
 
     def _open_project(self) -> None:
-        directory = QFileDialog.getExistingDirectory(self, "Open PichAnalysis project")
-        if not directory:
+        directory = self._choose_project_folder("open", "Open PichAnalysis project")
+        if directory:
+            self._open_recent_project(directory)
+
+    def _choose_project_folder(self, operation, title):
+        settings = self.project_page.settings
+        key = f"folders/project_{operation}"
+        saved = settings.value(key, "", type=str)
+        initial = saved if saved and Path(saved).is_dir() else str(Path.home())
+        folder = QFileDialog.getExistingDirectory(self, title, initial)
+        if folder:
+            settings.setValue(key, folder)
+        return folder
+
+    def _open_recent_project(self, directory):
+        if self._operation_in_progress():
+            QMessageBox.information(self,"Operation in progress","Wait for the current operation before opening another project.")
             return
         try:
             self._activate_project(open_project(Path(directory)), "Project opened")
+        except ProjectError as error:
+            QMessageBox.warning(self, "Invalid project", str(error))
+
+    def _locate_recent_project(self, previous):
+        if self._operation_in_progress():
+            QMessageBox.information(self,"Operation in progress","Wait for the current operation before switching projects.")
+            return
+        directory = self._choose_project_folder("open", "Locate project folder")
+        if not directory:
+            return
+        try:
+            project = open_project(Path(directory))
+            self.project_page.remember_project(project, previous)
+            self._activate_project(project, "Project opened from new location")
         except ProjectError as error:
             QMessageBox.warning(self, "Invalid project", str(error))
 
@@ -343,12 +411,12 @@ class MainWindow(QMainWindow):
             except (ProjectError,OSError) as error:self._configure_log();QMessageBox.warning(self,"Could not move project",str(error))
     def _backup_project(self):
         if not self.project:return
-        filename,_=QFileDialog.getSaveFileName(self,"Create portable project backup",self.project.name+".pichbackup","PichAnalysis backup (*.pichbackup)")
+        filename,_=remembered_file(self,"backup_create","Create portable project backup",self.project.name+".pichbackup","PichAnalysis backup (*.pichbackup)",save=True)
         if filename:
             try:create_backup(self.project,Path(filename));QMessageBox.information(self,"Backup complete",f"Validated backup created at {filename}. Shared databases, dependencies, cache and preferences were not duplicated.")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Backup failed",str(error))
     def _restore_project_backup(self):
-        filename,_=QFileDialog.getOpenFileName(self,"Restore portable project backup","","PichAnalysis backup (*.pichbackup)");parent=QFileDialog.getExistingDirectory(self,"Choose restore parent folder") if filename else ""
+        filename,_=remembered_file(self,"backup_restore","Restore portable project backup","","PichAnalysis backup (*.pichbackup)");parent=QFileDialog.getExistingDirectory(self,"Choose restore parent folder") if filename else ""
         if filename and parent:
             try:self._activate_project(restore_backup(Path(filename),Path(parent)),"Project backup restored")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Restore failed",str(error))
@@ -359,8 +427,8 @@ class MainWindow(QMainWindow):
     def _import_data(self) -> None:
         if not self.project:
             return
-        filename, _ = QFileDialog.getOpenFileName(
-            self, "Import table", "", "Tables (*.xlsx *.csv *.tsv)"
+        filename, _ = remembered_file(
+            self, "dataset_import", "Import table", "", "Tables (*.xlsx *.csv *.tsv)"
         )
         if not filename:
             return
@@ -379,6 +447,7 @@ class MainWindow(QMainWindow):
             self.data_page.show_result(result, load_mapping(self.project))
             self.data_page.set_context(self.project)
             self.project_page.show_project(self.project)
+            self.project_page.remember_project(self.project)
             self.logger.info("Import completed: %s", result.original_path.name)
             self.navigation.setCurrentRow(1)
         except (ImportError, ProjectError) as error:
@@ -480,7 +549,7 @@ class MainWindow(QMainWindow):
         if not self.project:
             return
         source = self.project.root / "mapping" / "tables" / filename
-        destination, _ = QFileDialog.getSaveFileName(self, "Export result", filename)
+        destination, _ = remembered_file(self, "table_export", "Export result", filename, save=True)
         if destination:
             try:
                 export_result(source, Path(destination))
@@ -524,14 +593,14 @@ class MainWindow(QMainWindow):
     def _export_presence(self, relative: str) -> None:
         if not self.project:return
         source=self.project.root/"analyses"/"presence_absence"/relative
-        destination,_=QFileDialog.getSaveFileName(self,"Export result",source.name)
+        destination,_=remembered_file(self,"table_export","Export result",source.name,save=True)
         if destination:
             try: export_presence(source,Path(destination))
             except OSError as error: QMessageBox.warning(self,"Export",str(error))
 
     def _export_presence_graph(self, source: str) -> None:
         if not source:return
-        destination,_=QFileDialog.getSaveFileName(self,"Export graph",Path(source).name)
+        destination,_=remembered_file(self,"graph_export","Export graph",Path(source).name,save=True)
         if destination:
             try: export_presence(Path(source),Path(destination))
             except OSError as error: QMessageBox.warning(self,"Export",str(error))
@@ -566,7 +635,7 @@ class MainWindow(QMainWindow):
 
     def _export_go_path(self,source:str)->None:
         if not source:return
-        destination,_=QFileDialog.getSaveFileName(self,"Export GO result",Path(source).name)
+        destination,_=remembered_file(self,"table_export","Export GO result",Path(source).name,save=True)
         if destination:
             try:export_go(Path(source),Path(destination))
             except OSError as error:QMessageBox.warning(self,"Export",str(error))
@@ -591,7 +660,12 @@ class MainWindow(QMainWindow):
         except RuntimeError as error:QMessageBox.warning(self,"KEGG results",str(error))
 
     def _show_plot_failures(self,module,metadata):
-        if not self.project or metadata.get("completion_status")!="Partial":
+        if not self.project:
+            return
+        note=metadata.get("enrichment_note")
+        if metadata.get("completion_status")!="Partial":
+            if isinstance(note,str) and note:
+                QMessageBox.information(self,f"{module} enrichment",note)
             return
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
@@ -599,7 +673,8 @@ class MainWindow(QMainWindow):
         path=self.project.root/"analyses"/module/"runs"/str(metadata["run_id"])/"graphs"/"plot_failures.csv"
         box=QMessageBox(self)
         box.setWindowTitle(f"{module} analysis partially completed")
-        box.setText("The result tables were saved. One or more plot files could not be generated.")
+        message="The result tables were saved. One or more plot files could not be generated."
+        box.setText(f"{message}\n\n{note}" if isinstance(note,str) and note else message)
         open_log=box.addButton("Open plot failure log",QMessageBox.ButtonRole.ActionRole)
         open_log.setEnabled(path.is_file())
         box.addButton(QMessageBox.StandardButton.Close)

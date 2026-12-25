@@ -14,6 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.database_manager import DatabaseManager
+from .protein_selection import ProteinSelection
+from .analysis_layout import DatabaseDescription, collapse_form, compact_database_details, scrollable_configuration
+from .figure_preview import FigurePreview
 from ..core.string_analysis import (
     StringExpansionLimitError, StringParameters, StringTargetOutsideBackgroundError,
     list_string_runs, map_experiment, read_string_outputs, run_string_analysis,
@@ -39,10 +42,10 @@ class StringPage(QWidget):
     def __init__(self, manager:DatabaseManager):
         super().__init__();self.manager=manager;self.project=None;self.outputs=None;self.mapping_frame=pd.DataFrame();self._frames={};self._running=False
         defaults=StringParameters()
-        self.database=QLabel();self.database.setWordWrap(True)
+        self.database=DatabaseDescription();self.database.setWordWrap(True)
         self.open_database=QPushButton("Open Database Manager")
         self.readiness=QLabel();self.readiness.setWordWrap(True)
-        self.target=QComboBox();self.manual=QListWidget();self.manual.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        self.target=QComboBox();self.manual=ProteinSelection();self.manual.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         self.manual.setMinimumHeight(130);self.seed_count=QLabel("Selected seeds: 0");self.presence_help=QLabel()
         self.network_type=QComboBox();self.network_type.addItem("Functional association","functional");self.network_type.addItem("Physical","physical")
         self.network_help=QLabel("Functional association includes functional relationships and should not be interpreted automatically as direct physical interaction.");self.network_help.setWordWrap(True)
@@ -58,6 +61,7 @@ class StringPage(QWidget):
         self.max_external_nodes=QSpinBox();self.max_external_nodes.setRange(0,10000000);self.max_external_nodes.setValue(defaults.max_external_nodes)
         self.top_n=QSpinBox();self.top_n.setRange(1,1000);self.top_n.setValue(defaults.top_n)
         advanced_form=QFormLayout(self.advanced);advanced_form.addRow("Minimum hub degree",self.minimum_hub_degree);advanced_form.addRow("Maximum external nodes",self.max_external_nodes);advanced_form.addRow("Top N metrics in plots",self.top_n)
+        collapse_form(self.advanced,advanced_form)
         self.guard_help=QLabel("Maximum external nodes is an operational safety limit. It does not rank or truncate the network.");self.guard_help.setWordWrap(True)
         self.run_button=QPushButton("Run STRING analysis");self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide();self.running_text=QLabel()
         config=QWidget();configuration=QVBoxLayout(config)
@@ -80,11 +84,12 @@ class StringPage(QWidget):
         evidence_tabs=QTabWidget();evidence_tabs.addTab(self.tables["edge_evidence"],"Edge evidence");evidence_tabs.addTab(self.tables["evidence_summary"],"Evidence summary")
         details=QTabWidget();details.addTab(self._page(self.node_details,self.neighbor_table,self.support_table),"Node details");details.addTab(self._page(self.edge_details),"Edge details")
         viewer_page=self._page(self.viewer,details)
-        self.graph_choice=QComboBox();self.graph_preview=QLabel("No plots are available for this run.");self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter);self.graph_preview.setMinimumHeight(300)
+        self.graph_choice=QComboBox();self.graph_preview=FigurePreview("No plots are available for this run.");self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         graphs_page=self._page(self.graph_choice,self.graph_preview)
         self.history=QComboBox();self.history_status=QLabel();self.history_status.setWordWrap(True);history_page=self._page(self.history,self.history_status)
         self.tabs=QTabWidget()
-        for widget,label in ((config,"Configuration"),(viewer_page,"Network"),(self.tables["summary"],"Summary"),(self.tables["seeds"],"Seeds"),(network_tabs,"Internal / expansion"),(common_page,"Common neighbors"),(self.tables["seed_support"],"Seed support"),(metrics_page,"Metrics"),(hubs_page,"Hubs"),(self.tables["components"],"Components"),(evidence_tabs,"Evidence"),(self.tables["mapping"],"Mapping"),(self.tables["unmapped"],"Unmapped"),(self.tables["ambiguous"],"Ambiguous"),(graphs_page,"Graphs"),(history_page,"History")):self.tabs.addTab(widget,label)
+        compact_database_details(config.layout(), self.database, self.open_database, "STRING")
+        for widget,label in ((scrollable_configuration(config, self.run_button),"Configuration"),(viewer_page,"Network"),(self.tables["summary"],"Summary"),(self.tables["seeds"],"Seeds"),(network_tabs,"Internal / expansion"),(common_page,"Common neighbors"),(self.tables["seed_support"],"Seed support"),(metrics_page,"Metrics"),(hubs_page,"Hubs"),(self.tables["components"],"Components"),(evidence_tabs,"Evidence"),(self.tables["mapping"],"Mapping"),(self.tables["unmapped"],"Unmapped"),(self.tables["ambiguous"],"Ambiguous"),(graphs_page,"Graphs"),(history_page,"History")):self.tabs.addTab(widget,label)
         self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.export_network_data=QPushButton("Export network data...");self.open_results=QPushButton("Open STRING results folder")
         actions=QHBoxLayout()
         for widget in (self.export_table,self.export_workbook,self.export_graph,self.export_network_data,self.open_results):actions.addWidget(widget)
@@ -153,7 +158,7 @@ class StringPage(QWidget):
             item.setData(Qt.ItemDataRole.UserRole,int(row["source_row"]));self.manual.addItem(item)
 
     def _selection_changed(self):
-        self.manual.setEnabled(self.target.currentData()=="Manual selection")
+        self.manual.setVisible(self.target.currentData()=="Manual selection")
         self._update_seed_count();self._mode_help()
     def _update_seed_count(self):
         if self.mapping_frame.empty:self.seed_count.setText("Selected seeds: 0");return
@@ -235,7 +240,7 @@ class StringPage(QWidget):
     def _show_graph(self):
         data=self.graph_choice.currentData()
         if not data or not Path(data["png"]).is_file():self.graph_preview.setText("No plots are available for this run.");self.graph_preview.setPixmap(QPixmap());return
-        self.graph_preview.setPixmap(QPixmap(str(data["png"])).scaled(900,600,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+        self.graph_preview.setPixmap(QPixmap(str(data["png"])))
     def _refresh_history(self,selected=None):
         self.history.blockSignals(True);self.history.clear()
         if self.project:

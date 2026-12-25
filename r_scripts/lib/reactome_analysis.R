@@ -192,6 +192,9 @@ reactome_enrichment <- function(membership, target_entities=NULL, background_ent
   if (!length(all_rows)) return(list(tested=template, excluded=template))
   all <- do.call(rbind, all_rows)
   eligible <- all$Target_count >= as.integer(minimum_overlap)
+  if (!length(target_entities) || !length(setdiff(background_entities, target_entities))) {
+    eligible[] <- FALSE
+  }
   tested <- all[eligible, , drop=FALSE]
   excluded <- all[!eligible, , drop=FALSE]
   if (nrow(tested)) {

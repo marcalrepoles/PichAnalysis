@@ -31,7 +31,7 @@ go_enrichment <- function(target_annotations, background_annotations, target_ent
     k<-length(target_genes); M<-length(bg_genes); n<-length(target_entities); N<-length(background_entities)
     data.frame(GO_ID=term$GO_ID,Description=term$GO_term,Ontology=term$ontology,
       GeneRatio=paste0(k,"/",n),BgRatio=paste0(M,"/",N),Count=k,
-      pvalue=if(n&&N&&M) phyper(k-1,M,N-M,n,lower.tail=FALSE) else NA_real_,
+      pvalue=if(n>0 && N>n && M>0) phyper(k-1,M,N-M,n,lower.tail=FALSE) else NA_real_,
       genes=paste(sort(target_genes),collapse=";"),stringsAsFactors=FALSE)
   })
   result<-if(length(rows))do.call(rbind,rows)else data.frame()

@@ -47,6 +47,8 @@ class BiologicalContextPage(QWidget):
         self.cross_lineage.toggled.connect(self._refresh_contexts)
         layout.addWidget(self.cross_lineage)
         self.tabs = QTabWidget()
+        technical = QCheckBox("Show run and snapshot details")
+        layout.addWidget(technical)
         self.tables = {}
         for module, title in (("kegg", "KEGG"), ("reactome", "Reactome"), ("string", "STRING")):
             page = QWidget()
@@ -54,6 +56,11 @@ class BiologicalContextPage(QWidget):
             table = QTableWidget(0, 7)
             table.setHorizontalHeaderLabels(["ID", "Title / type", "Run", "Detected members",
                 "Members with direction", "Snapshot", "Official image"])
+            table.setColumnHidden(2, True)
+            table.setColumnHidden(5, True)
+            technical.toggled.connect(lambda show, t=table: (
+                t.setColumnHidden(2, not show), t.setColumnHidden(5, not show)
+            ))
             table.itemSelectionChanged.connect(lambda m=module: self._selected(m))
             box.addWidget(table)
             self.tables[module] = table

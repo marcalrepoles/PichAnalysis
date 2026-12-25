@@ -65,6 +65,12 @@ if (!adjustment$ok) {
 unlink(file.path(root, "target_background_error.json"), force=TRUE)
 target_entities <- adjustment$target
 background_entities <- adjustment$background
+enrichment_applicable <- length(target_entities) > 0L && length(setdiff(background_entities, target_entities)) > 0L
+enrichment_note <- if (!length(target_entities)) {
+  "No mapped target entities are available in the background."
+} else if (!enrichment_applicable) {
+  "The target set is identical to the background. Frequency results are available, but enrichment is not informative for this configuration."
+} else NULL
 
 frequency <- reactome_frequency(membership, target_entities)
 enrichment_result <- reactome_enrichment(membership, target_entities, background_entities, as.integer(p$`minimum-overlap`))
@@ -104,15 +110,18 @@ summary <- data.frame(metric=c(
   adjustment_record$initial_background_size, adjustment_record$final_target_size,
   adjustment_record$final_background_size, length(adjustment$outside), adjustment_record$user_decision)),
   stringsAsFactors=FALSE)
+summary <- rbind(summary, data.frame(metric="Enrichment status",
+  value=if (!enrichment_applicable) enrichment_note else if (!nrow(enrichment)) "No eligible pathways" else "Tested"))
 readr::write_csv(summary, file.path(root, "summary.csv"))
 
+dir.create(file.path(run_root, "graphs"), showWarnings=FALSE)
 plot_failures <- data.frame(plot=character(), format=character(), file=character(), error=character())
 save_plot <- function(plot, name) {
   for (format in c("png", "pdf")) {
-    destination <- file.path(root, "graphs", paste0(name, ".", format))
+    destination <- file.path(run_root, "graphs", paste0(name, ".", format))
     tryCatch(
-      if (format == "png") ggplot2::ggsave(destination, plot, width=10, height=7, dpi=160)
-      else ggplot2::ggsave(destination, plot, width=10, height=7),
+      if (format == "png") save_plot_artifact(destination, plot, width=10, height=7, dpi=160)
+      else save_plot_artifact(destination, plot, width=10, height=7),
       error=function(error) {
         plot_failures <<- rbind(plot_failures, data.frame(plot=name, format=format,
           file=paste0("graphs/", name, ".", format), error=conditionMessage(error)))
@@ -135,7 +144,7 @@ display <- if (nrow(significant)) head(significant, top_n) else head(enrichment,
 plot_title <- if (nrow(significant)) "Reactome pathway enrichment" else "Reactome pathways — exploratory display without significance cutoff"
 if (nrow(display)) {
   dot <- ggplot2::ggplot(display, ggplot2::aes(GeneRatio, stats::reorder(Pathway, GeneRatio), size=Target_count, color=FDR)) +
-    ggplot2::geom_point() + ggplot2::scale_color_continuous(limits=c(0, 1), guide=ggplot2::guide_colorbar()) +
+    ggplot2::geom_point() + ggplot2::scale_color_continuous(limits=c(0, 1), guide=ggplot2::guide_legend(order=1)) +
     ggplot2::labs(title=plot_title, x="GeneRatio", y="Pathway", color="FDR (BH)") + ggplot2::theme_minimal()
   display$FDR_score <- -log10(pmax(display$FDR, .Machine$double.xmin))
   bar <- ggplot2::ggplot(display, ggplot2::aes(stats::reorder(Pathway, FDR_score), FDR_score)) +
@@ -145,8 +154,10 @@ if (nrow(display)) {
   dot <- empty_plot(plot_title, "No pathways passed the minimum overlap")
   bar <- empty_plot(plot_title, "No pathways passed the minimum overlap")
 }
-save_plot(dot, "reactome_enrichment_dot")
-save_plot(bar, "reactome_enrichment_fdr")
+if (enrichment_applicable) {
+  save_plot(dot, "reactome_enrichment_dot")
+  save_plot(bar, "reactome_enrichment_fdr")
+}
 
 workbook <- openxlsx::createWorkbook()
 tabs <- list(Summary=summary, `Entity mapping`=mapping, Unmapped=mapping[mapping$mapping_status == "unmapped", ],
@@ -157,7 +168,7 @@ for (name in names(tabs)) {
   openxlsx::writeData(workbook, name, tabs[[name]])
 }
 openxlsx::saveWorkbook(workbook, file.path(root, "Reactome_analysis.xlsx"), overwrite=TRUE)
-if (nrow(plot_failures)) readr::write_csv(plot_failures, file.path(root, "graphs", "plot_failures.csv"))
+if (nrow(plot_failures)) readr::write_csv(plot_failures, file.path(run_root, "graphs", "plot_failures.csv"))
 
 metadata <- list(run_id=p$`run-id`, snapshot_id=p$`snapshot-id`, reactome_release=p$`reactome-release`,
   organism=p$organism, tax_id=p$`tax-id`, mapping_policy=p$`mapping-policy`, target_definition=p$`target-name`,
@@ -166,12 +177,14 @@ metadata <- list(run_id=p$`run-id`, snapshot_id=p$`snapshot-id`, reactome_releas
   frequency_definition="Unique canonical entities in the selected target",
   statistical_unit="Unique canonical Reactome entity", source="Local Reactome snapshot",
   network_access=FALSE, target_background_adjustment=adjustment_record,
+  enrichment_status=if (enrichment_applicable) "Applicable" else "Not applicable",
+  enrichment_note=enrichment_note,
   completion_status=if (nrow(plot_failures)) "Partial" else "Complete",
   failed_plot_artifacts=if (nrow(plot_failures)) split(plot_failures, seq_len(nrow(plot_failures))) else list())
 write_json(metadata, file.path(run_root, "metadata.json"))
 write_json(metadata, file.path(root, "latest_metadata.json"))
 
-for (folder in c("mapping", "pathways", "frequency", "enrichment", "graphs")) {
+for (folder in c("mapping", "pathways", "frequency", "enrichment")) {
   destination <- file.path(run_root, folder)
   dir.create(destination, recursive=TRUE, showWarnings=FALSE)
   file.copy(list.files(file.path(root, folder), full.names=TRUE), destination, overwrite=TRUE)

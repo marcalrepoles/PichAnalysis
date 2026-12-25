@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
     QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
+from .figure_preview import FigurePreview
 from ..core.complex_analysis import (ComplexParameters, ComplexTargetOutsideBackgroundError,
     list_complex_runs, map_complex_experiment, read_complex_outputs, run_complex_analysis)
 
@@ -60,7 +62,7 @@ class ComplexPage(QWidget):
         self.manager, self.project, self.outputs = manager, None, None
         self.mapping_frame = pd.DataFrame(); self._frames = {}; self._running = False
         defaults = ComplexParameters()
-        self.database = QLabel(); self.database.setWordWrap(True)
+        self.database = DatabaseDescription(); self.database.setWordWrap(True)
         self.readiness = QLabel(); self.readiness.setWordWrap(True)
         self.open_database = QPushButton("Open Database Manager")
         self.open_database_folder = QPushButton("Open Complex Portal database folder")
@@ -95,7 +97,8 @@ class ComplexPage(QWidget):
             self._help("Enrichment tests whether proteins annotated as possible components of a curated complex are over-represented in the selected target relative to the remaining experimental background."),
             self._help("Curated stoichiometry is descriptive metadata and is not interpreted as proteomic abundance."),
             self.readiness,self.run_button,self.progress,self.running_text): layout.addWidget(widget)
-        self.tabs = QTabWidget(); self.tabs.addTab(config,"Configuration")
+        compact_database_details(config.layout(), self.database, self.open_database, "Complex Portal")
+        self.tabs = QTabWidget(); self.tabs.addTab(scrollable_configuration(config, self.run_button),"Configuration")
         self.tables = {key:QTableWidget() for key,_ in self.TABLES}
         self.search = QLineEdit(); self.search.setPlaceholderText("Search complex ID, name, alias, UniProt or gene")
         self.coverage_filter = QComboBox(); self.coverage_filter.addItem("All","")
@@ -120,8 +123,8 @@ class ComplexPage(QWidget):
             ("nonprotein_participants","Non-protein participants"),("nested_complexes","Nested complexes")):
             details.addTab(self.detail_tables[key],label)
         self.tabs.addTab(self._page(self.detail_title,self.coverage_progress,details),"Complex details")
-        self.graph_choice = QComboBox(); self.graph_preview = QLabel("No plots are available for this run.")
-        self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter); self.graph_preview.setMinimumHeight(280)
+        self.graph_choice = QComboBox(); self.graph_preview = FigurePreview("No plots are available for this run.")
+        self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.tabs.addTab(self._page(self.graph_choice,self.graph_preview),"Graphs")
         self.history = QComboBox(); self.history_status = QLabel(); self.history_status.setWordWrap(True)
         self.tabs.addTab(self._page(self.history,self.history_status),"History")
@@ -334,7 +337,7 @@ class ComplexPage(QWidget):
     def _show_graph(self):
         data=self.graph_choice.currentData()
         if not data or not data["png"].is_file():self.graph_preview.setPixmap(QPixmap());self.graph_preview.setText("No plots are available for this run.");return
-        self.graph_preview.setPixmap(QPixmap(str(data["png"])).scaled(900,580,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+        self.graph_preview.setPixmap(QPixmap(str(data["png"])))
 
     def _refresh_history(self,selected=None):
         self.history.blockSignals(True); self.history.clear()

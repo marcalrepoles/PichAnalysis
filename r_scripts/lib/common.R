@@ -42,3 +42,13 @@ expand_identifiers <- function(input, id_column, id_type) {
 collapse_values <- function(x) paste(unique(x[!is.na(x) & nzchar(x)]), collapse = ";")
 
 write_json <- function(value, path) jsonlite::write_json(value, path, pretty = TRUE, auto_unbox = TRUE, na = "null")
+
+save_plot_artifact <- function(destination, plot, ...) {
+  extension <- tools::file_ext(destination)
+  temporary <- tempfile(".plot-", tmpdir=dirname(destination), fileext=paste0(".", extension))
+  on.exit(unlink(temporary), add=TRUE)
+  ggplot2::ggsave(temporary, plot, ...)
+  if (!file.exists(temporary) || file.size(temporary) == 0 || !file.rename(temporary, destination)) {
+    stop("Could not publish plot file: ", basename(destination))
+  }
+}

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSettings, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QMessageBox,
@@ -173,6 +173,19 @@ class AnalysesPage(QWidget):
         module_tabs.addTab(self.experiment_comparison_page, "Experiment Comparison")
         outer_layout = QVBoxLayout(self)
         outer_layout.addWidget(module_tabs)
+        module_tabs.currentChanged.connect(self._save_current_module)
+
+    def _module_preference_key(self):
+        if not self.project:
+            return None
+        identity = self.project.config.get("experiment", {}).get("id")
+        return f"analysis_session/{identity}/module" if identity else None
+
+    def _save_current_module(self,index):
+        key = self._module_preference_key()
+        if key and index >= 0:
+            settings = QSettings("PichAnalysis", "PichAnalysis")
+            settings.setValue(key, self.module_tabs.tabText(index))
 
     def explore_context(self, module_id: str, run_id: str, feature_id: str) -> None:
         self.module_tabs.setCurrentWidget(self.cross_module_explorer)
@@ -262,8 +275,7 @@ class AnalysesPage(QWidget):
                 return
             page.target.setCurrentIndex(manual_index)
             control = page.manual_rows if handoff["destination"] == "go" else page.manual
-            control.setText(", ".join(str(value) for value in sorted(rows)))
-            found = rows
+            found = control.set_source_rows(rows)
         else:
             manual_index = page.target.findData("Manual selection")
             if manual_index < 0:
@@ -424,6 +436,14 @@ class AnalysesPage(QWidget):
         state = mapping_readiness(project)
         self.readiness.setText(state.reason)
         self.run_button.setEnabled(state.ready)
+        key = self._module_preference_key()
+        if key:
+            settings = QSettings("PichAnalysis", "PichAnalysis")
+            label = settings.value(key, "", type=str)
+            for index in range(self.module_tabs.count()):
+                if self.module_tabs.tabText(index) == label:
+                    self.module_tabs.setCurrentIndex(index)
+                    break
 
     def set_running(self, running: bool) -> None:
         self.progress.setVisible(running)

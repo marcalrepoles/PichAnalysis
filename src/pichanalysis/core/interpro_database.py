@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -55,6 +56,7 @@ class InterProProvider:
     def fetch(self, url: str, cancel_requested: Callable[[],bool]|None=None) -> tuple[dict,int,bytes]:
         error=None
         for attempt in range(self.retries+1):
+            retry_after=None
             if cancel_requested and cancel_requested():raise InterProCancelled("InterPro/Pfam acquisition was canceled.")
             try:
                 request=urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"PichAnalysis/0.1"})
@@ -65,11 +67,30 @@ class InterProProvider:
                 error=exc
                 if exc.code not in {408,425,429,500,502,503,504}:break
                 retry_after=exc.headers.get("Retry-After") if exc.headers else None
-                delay=float(retry_after) if retry_after and retry_after.isdigit() else self.backoff*(2**attempt)
+                delay=self.backoff*(2**attempt)
             except (OSError,TimeoutError,urllib.error.URLError,json.JSONDecodeError) as exc:
                 error=exc;delay=self.backoff*(2**attempt)
-            if attempt<self.retries:time.sleep(min(delay,8))
-        raise InterProRequestError(f"Official InterPro API request failed after {self.retries+1} attempt(s): {error}")
+            if attempt<self.retries:
+                delay=min(delay,8)
+                if retry_after:
+                    try:
+                        delay=max(delay,int(retry_after))
+                    except ValueError:
+                        try:
+                            deadline=parsedate_to_datetime(retry_after)
+                            delay=max(delay,(deadline-datetime.now(timezone.utc)).total_seconds())
+                        except (TypeError, ValueError, OverflowError):
+                            pass
+                if not cancel_requested:
+                    time.sleep(delay)
+                else:
+                    while delay>0:
+                        if cancel_requested():
+                            raise InterProCancelled("InterPro/Pfam acquisition was canceled while waiting to retry.")
+                        interval=min(delay,.25)
+                        time.sleep(interval)
+                        delay-=interval
+        raise InterProRequestError(f"Official InterPro API request failed after {attempt+1} attempt(s): {error}")
 
     def metadata(self, cancel_requested=None) -> tuple[dict,bytes]:
         payload,_status,raw=self.fetch(self.base_url,cancel_requested);return payload,raw
@@ -144,10 +165,16 @@ class InterProDatabase:
     def _acquire(self, accession, layer, context, releases, cancel_requested=None):
         raw_path,meta_path=self._cache_paths(context,accession,layer)
         if raw_path.is_file() and meta_path.is_file():
-            meta=json.loads(meta_path.read_text(encoding="utf-8"))
-            if meta.get("release_context")==context and meta.get("response_sha256")==_sha_file(raw_path):return json.loads(raw_path.read_text(encoding="utf-8"))["combined"],meta,raw_path
+            try:
+                meta=json.loads(meta_path.read_text(encoding="utf-8"))
+                if (meta.get("requested_accession")==accession and meta.get("release_context")==context
+                        and meta.get("response_sha256")==_sha_file(raw_path)):
+                    payload=json.loads(raw_path.read_text(encoding="utf-8"))["combined"]
+                    return payload,meta,raw_path,True
+            except (OSError, ValueError, KeyError, AttributeError):
+                pass
         payload,status,raw,url=self.provider.annotations(accession,layer,cancel_requested);raw_path.parent.mkdir(parents=True,exist_ok=True);part=raw_path.with_name(raw_path.name+".part");part.write_bytes(raw);os.replace(part,raw_path)
-        meta={"requested_accession":accession,"retrieved_at":_now(),"source_url":url,"http_status":status,"response_sha256":_sha_bytes(raw),"release_context":context,"interpro_release":releases[0],"pfam_release":releases[1]};_atomic_json(meta_path,meta);return payload,meta,raw_path
+        meta={"requested_accession":accession,"retrieved_at":_now(),"source_url":url,"http_status":status,"response_sha256":_sha_bytes(raw),"release_context":context,"interpro_release":releases[0],"pfam_release":releases[1]};_atomic_json(meta_path,meta);return payload,meta,raw_path,False
 
     def build_annotation_set(self, project_path: Path, accessions: Iterable[str], *, annotation_set_id: str|None=None, progress=None, cancel_requested=None, resume: bool=False) -> Path:
         metadata=self.metadata_manifest()
@@ -166,20 +193,23 @@ class InterProDatabase:
         context=metadata.get("release_context","unknown");releases=(metadata.get("interpro_release","unknown"),metadata.get("pfam_release","unknown"));manifest={"database":"InterPro / Pfam","organism_context":"protein accessions supplied explicitly","annotation_set_id":set_id,"status":str(DatabaseState.DOWNLOADING),"created_at":_now(),"interpro_release":releases[0],"pfam_release":releases[1],"api_base":self.provider.base_url,"metadata_snapshot":self.metadata_snapshot().name,"requested_protein_count":len(proteins),"requested_accessions":list(proteins),"completed_accessions":[],"pending_accessions":list(proteins),"failed_accessions":[]};_atomic_json(staging/"manifest.json",manifest)
         protein_rows=[];results={};hash_rows=[]
         try:
-            total=len(proteins)*2;done=0;started=time.monotonic();current_accession=None
-            for accession in proteins:
+            total=len(proteins)*2;done=0;cached=0;started=time.monotonic();current_accession=None
+            for index,accession in enumerate(proteins,1):
                 current_accession=accession
                 results[accession]={};statuses={};counts={}
                 for layer in LAYERS:
                     if cancel_requested and cancel_requested():raise InterProCancelled("InterPro/Pfam annotation set build was canceled.")
                     elapsed=time.monotonic()-started
-                    progress and progress({"done":done,"total":total,"message":f"Fetching {layer.title()} annotations for {accession}","accession":accession,"layer":layer,"state":"fetching","completed":len(protein_rows),"pending":len(proteins)-len(protein_rows),"failed":0,"elapsed_seconds":elapsed,"eta_seconds":(elapsed/done*(total-done)) if done else None})
-                    payload,meta,cache_path=self._acquire(accession,layer,context,releases,cancel_requested);destination=staging/"raw"/layer/f"{_safe_accession(accession)}.json";shutil.copy2(cache_path,destination)
+                    progress and progress({"done":done,"total":total,"message":f"Protein {index} of {len(proteins)}: {accession} ({layer.title()})","accession":accession,"layer":layer,"state":"fetching","completed":len(protein_rows),"pending":len(proteins)-len(protein_rows),"failed":0,"cached":cached,"elapsed_seconds":elapsed,"eta_seconds":(elapsed/done*(total-done)) if done>=4 and cached==0 else None})
+                    payload,meta,cache_path,from_cache=self._acquire(accession,layer,context,releases,cancel_requested)
+                    cached+=int(from_cache)
+                    destination=staging/"raw"/layer/f"{_safe_accession(accession)}.json";shutil.copy2(cache_path,destination)
                     hash_rows.append({"requested_accession":accession,"layer":layer,"relative_path":str(destination.relative_to(staging)).replace("\\","/"),"sha256":_sha_file(destination),"source_url":meta["source_url"],"http_status":meta["http_status"],"retrieved_at":meta["retrieved_at"]})
                     results[accession][layer]=payload;counts[layer]=len(payload.get("results",[]));statuses[layer]="no_matches" if counts[layer]==0 else "annotated";done+=1
-                    progress and progress({"done":done,"total":total,"message":f"Protein {proteins.index(accession)+1} of {len(proteins)}: {layer.title()} complete","accession":accession,"layer":layer})
+                    progress and progress({"done":done,"total":total,"message":f"Protein {index} of {len(proteins)}: {layer.title()} complete","accession":accession,"layer":layer,"completed":len(protein_rows)+int(layer==LAYERS[-1]),"pending":len(proteins)-len(protein_rows)-int(layer==LAYERS[-1]),"failed":0,"cached":cached,"elapsed_seconds":time.monotonic()-started})
                 annotation_status="annotated" if any(counts.values()) else "no_matches";protein_rows.append({"requested_accession":accession,"interpro_query_status":statuses["interpro"],"pfam_query_status":statuses["pfam"],"interpro_entry_count":counts["interpro"],"pfam_entry_count":counts["pfam"],"annotation_status":annotation_status})
-                manifest.update(completed_accessions=[row["requested_accession"] for row in protein_rows],pending_accessions=[value for value in proteins if value not in {row["requested_accession"] for row in protein_rows}],failed_accessions=[])
+                manifest.update(completed_accessions=list(proteins[:index]),
+                                pending_accessions=list(proteins[index:]),failed_accessions=[])
                 _atomic_json(staging/"manifest.json",manifest)
                 current_accession=None
             frames=self._normalize(results);frames["proteins"]=pd.DataFrame(protein_rows);frames["hashes"]=pd.DataFrame(hash_rows)
@@ -203,12 +233,37 @@ class InterProDatabase:
             except (OSError,json.JSONDecodeError):continue
         return records
 
-    def resume_annotation_set(self, project_path: Path, annotation_set_id: str, *, progress=None, cancel_requested=None) -> Path:
+    def resume_annotation_set(self, project_path: Path, annotation_set_id: str, *, progress=None, cancel_requested=None, failed_only=False) -> Path:
         if not annotation_set_id or annotation_set_id in {".",".."} or any(char in annotation_set_id for char in "/\\:"):
             raise InterProError("Invalid annotation set ID.")
         manifest_path=Path(project_path)/"annotations/InterPro/staging"/annotation_set_id/"manifest.json"
         try:manifest=json.loads(manifest_path.read_text(encoding="utf-8"));accessions=manifest["requested_accessions"]
         except (OSError,KeyError,json.JSONDecodeError) as exc:raise InterProError(f"Incomplete annotation set cannot be resumed: {exc}") from exc
+        if failed_only:
+            metadata=self.metadata_manifest()
+            releases=(metadata.get("interpro_release"),metadata.get("pfam_release"))
+            if (any(not value or value=="unknown" for value in releases)
+                    or list(releases)!=[manifest.get("interpro_release"),manifest.get("pfam_release")]
+                    or metadata.get("api_base")!=manifest.get("api_base")):
+                raise InterProError("The annotation source changed or its release is unknown.")
+            failed=list(manifest.get("failed_accessions",[]))
+            if not failed:
+                raise InterProError("This annotation set has no failed queries to retry.")
+            started=time.monotonic()
+            for index,accession in enumerate(failed):
+                if cancel_requested and cancel_requested():
+                    raise InterProCancelled("Annotation retry was canceled.")
+                for layer in LAYERS:
+                    self._acquire(accession,layer,metadata["release_context"],releases,cancel_requested)
+                manifest["failed_accessions"].remove(accession)
+                manifest.setdefault("completed_accessions",[]).append(accession)
+                manifest["failed_protein_count"]=len(manifest["failed_accessions"])
+                _atomic_json(manifest_path,manifest)
+                if progress:
+                    progress({"done":index+1,"total":len(failed),"message":f"Retried {accession}",
+                        "completed":len(manifest["completed_accessions"]),"pending":len(manifest.get("pending_accessions",[])),
+                        "failed":manifest["failed_protein_count"],"elapsed_seconds":time.monotonic()-started})
+            return manifest_path.parent
         return self.build_annotation_set(project_path,accessions,annotation_set_id=annotation_set_id,progress=progress,cancel_requested=cancel_requested,resume=True)
 
     @staticmethod

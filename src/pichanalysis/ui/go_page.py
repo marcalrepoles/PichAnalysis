@@ -1,4 +1,6 @@
 from __future__ import annotations
+from .protein_selection import ProteinSelection
+from .scientific_table import scientific_item, size_scientific_headers
 
 from pathlib import Path
 
@@ -12,6 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.go_analysis import GOOutputs, available_sets, go_readiness, list_go_runs
+from .analysis_layout import collapse_form, scrollable_configuration
+from .figure_preview import FigurePreview
 from ..core.project import Project
 
 
@@ -20,7 +24,7 @@ class GOPage(QWidget):
 
     def __init__(self) -> None:
         super().__init__(); self.project:Project|None=None; self.outputs:GOOutputs|None=None
-        self.target=QComboBox(); self.background=QComboBox(); self.manual_rows=QLineEdit(); self.manual_rows.setPlaceholderText("Row numbers separated by commas")
+        self.target=QComboBox(); self.background=QComboBox(); self.manual_rows=ProteinSelection()
         self.ontology_checks={value:QCheckBox(value) for value in ("BP","MF","CC")}
         ontology_row=QWidget(); ontology_layout=QHBoxLayout(ontology_row); ontology_layout.setContentsMargins(0,0,0,0)
         for value,title in (("BP","Biological Process"),("MF","Molecular Function"),("CC","Cellular Component")):
@@ -33,8 +37,14 @@ class GOPage(QWidget):
         self.top_n=QSpinBox(); self.top_n.setRange(1,200); self.top_n.setValue(20)
         self.simplify=QCheckBox("Simplify redundant terms (preserve originals)"); self.simplify_cutoff=QDoubleSpinBox(); self.simplify_cutoff.setRange(.1,1); self.simplify_cutoff.setValue(.7)
         form=QFormLayout(); form.addRow("Analyzed set",self.target); form.addRow("Manual selection",self.manual_rows); form.addRow("Background",self.background); form.addRow("Ontologies",ontology_row); form.addRow("Evidence",self.evidence)
+        def update_manual():
+            form.setRowVisible(self.manual_rows, any(combo.currentData()=="manual" for combo in (self.target,self.background)))
+        self.target.currentIndexChanged.connect(update_manual)
+        self.background.currentIndexChanged.connect(update_manual)
+        update_manual()
         advanced=QGroupBox("5. Advanced enrichment options"); advanced.setCheckable(True); advanced.setChecked(False); advanced_layout=QFormLayout(advanced)
         advanced_layout.addRow("FDR cutoff",self.fdr); advanced_layout.addRow("p-value cutoff",self.pvalue); advanced_layout.addRow("Minimum gene count",self.min_count); advanced_layout.addRow("Top N",self.top_n); advanced_layout.addRow(self.simplify); advanced_layout.addRow("Similarity cutoff",self.simplify_cutoff)
+        collapse_form(advanced,advanced_layout)
         self.explanation=QLabel("Frequency shows how many proteins have each annotation. Enrichment tests whether an annotation occurs more often than expected relative to the background. FDR reduces false positives across multiple tests."); self.explanation.setWordWrap(True)
         self.readiness=QLabel("Open a project."); self.run_button=QPushButton("Run GO analysis"); self.run_button.setEnabled(False); self.progress=QProgressBar(); self.progress.setRange(0,0); self.progress.hide()
         config=QWidget(); config_layout=QVBoxLayout(config); config_layout.addLayout(form); config_layout.addWidget(advanced); config_layout.addWidget(self.explanation); config_layout.addWidget(self.readiness); config_layout.addWidget(self.run_button); config_layout.addWidget(self.progress)
@@ -43,16 +53,17 @@ class GOPage(QWidget):
         self.export_table=QPushButton("Export current table"); self.export_workbook=QPushButton("Export workbook"); self.open_folder=QPushButton("Open GO folder")
         actions=QHBoxLayout(); [actions.addWidget(x) for x in (self.export_table,self.export_workbook,self.open_folder)]
         results=QWidget(); rl=QVBoxLayout(results); rl.addWidget(self.source); rl.addWidget(self.summary); rl.addWidget(self.table_picker); rl.addWidget(self.table,1); rl.addWidget(self.detail); rl.addLayout(actions)
-        self.graph_picker=QComboBox(); self.graph=QLabel("No graph available."); self.export_graph=QPushButton("Export graph")
+        self.graph_picker=QComboBox(); self.graph=FigurePreview("No graph available."); self.export_graph=QPushButton("Export graph")
         graphs=QWidget(); gl=QVBoxLayout(graphs); gl.addWidget(self.graph_picker); gl.addWidget(self.graph,1); gl.addWidget(self.export_graph)
         self.history=QComboBox(); history=QWidget(); hl=QVBoxLayout(history); hl.addWidget(QLabel("Runs preserved on disk")); hl.addWidget(self.history); hl.addStretch()
-        tabs=QTabWidget(); tabs.addTab(config,"Configuration"); tabs.addTab(results,"Results"); tabs.addTab(graphs,"Graphs"); tabs.addTab(history,"History")
+        tabs=QTabWidget(); tabs.addTab(scrollable_configuration(config, self.run_button),"Configuration"); tabs.addTab(results,"Results"); tabs.addTab(graphs,"Graphs"); tabs.addTab(history,"History")
         layout=QVBoxLayout(self); layout.addWidget(tabs)
         self.run_button.clicked.connect(self._emit_run); self.table_picker.currentIndexChanged.connect(self._load_table); self.table.currentCellChanged.connect(self._show_detail); self.graph_picker.currentIndexChanged.connect(self._show_graph)
         self.export_table.clicked.connect(lambda:self.export_table_requested.emit(str(self.table_picker.currentData() or ""))); self.export_workbook.clicked.connect(self.export_workbook_requested); self.export_graph.clicked.connect(lambda:self.export_graph_requested.emit(str(self.graph_picker.currentData() or ""))); self.open_folder.clicked.connect(self.open_folder_requested)
 
     def set_project(self,project:Project|None)->None:
         self.project=project; self.target.clear(); self.background.clear(); self.history.clear()
+        self.manual_rows.load_catalog(project)
         state=go_readiness(project)
         if project and state.ready:
             for key,label in available_sets(project).items(): self.target.addItem(label,key)
@@ -62,9 +73,7 @@ class GOPage(QWidget):
         self.readiness.setText(state.reason); self.run_button.setEnabled(state.ready)
 
     def _emit_run(self)->None:
-        rows=[]
-        try: rows=[int(x.strip()) for x in self.manual_rows.text().split(",") if x.strip()]
-        except ValueError: self.readiness.setText("Manual selection must contain row numbers."); return
+        rows=self.manual_rows.source_rows()
         ontologies=[value for value,checkbox in self.ontology_checks.items() if checkbox.isChecked()]
         if not ontologies:self.readiness.setText("Select at least one ontology: BP, MF, or CC.");return
         self.run_requested.emit({"target_selection":self.target.currentData(),"background_selection":self.background.currentData(),"manual_rows":rows,"ontologies":ontologies,"evidence_filter":self.evidence.currentData(),"fdr_cutoff":self.fdr.value(),"p_cutoff":self.pvalue.value(),"min_count":self.min_count.value(),"top_n":self.top_n.value(),"simplify":self.simplify.isChecked(),"simplify_cutoff":self.simplify_cutoff.value()})
@@ -84,8 +93,9 @@ class GOPage(QWidget):
         path=self.table_picker.currentData()
         if not path:return
         frame=pd.read_csv(path).head(500);self.table.setRowCount(len(frame));self.table.setColumnCount(len(frame.columns));self.table.setHorizontalHeaderLabels(list(frame.columns))
+        size_scientific_headers(self.table)
         for r,row in enumerate(frame.itertuples(index=False,name=None)):
-            for c,value in enumerate(row):self.table.setItem(r,c,QTableWidgetItem("" if pd.isna(value) else str(value)))
+            for c,value in enumerate(row):self.table.setItem(r,c,scientific_item(value,frame.columns[c]))
 
     def _show_detail(self,row:int,*_args)->None:
         if row<0:return
@@ -99,4 +109,4 @@ class GOPage(QWidget):
 
     def _show_graph(self)->None:
         path=self.graph_picker.currentData()
-        if path:self.graph.setPixmap(QPixmap(path).scaled(900,600))
+        if path:self.graph.setPixmap(QPixmap(path))

@@ -31,11 +31,13 @@ for(ontology in ontologies){
   ann<-target_annotations[target_annotations$ontology==ontology,,drop=FALSE];bg<-background_annotations[background_annotations$ontology==ontology,,drop=FALSE]
   frequency<-go_frequency(ann,length(unique(target_entities)));readr::write_csv(frequency,file.path(run_freq,paste0("go_",tolower(ontology),"_frequency.csv")),na="")
   enrichment<-go_enrichment(ann,bg,target_entities,background_entities)
-  if(nrow(enrichment)){enrichment$passes_min_count<-enrichment$Count>=as.integer(p$`min-count`);enrichment$significant<-enrichment$passes_min_count&enrichment$pvalue<=as.numeric(p$`p-cutoff`)&enrichment$p.adjust<=as.numeric(p$`fdr-cutoff`)}
+  if(nrow(enrichment)){enrichment$passes_min_count<-enrichment$Count>=as.integer(p$`min-count`);enrichment$significant<-is.finite(enrichment$p.adjust)&enrichment$passes_min_count&enrichment$pvalue<=as.numeric(p$`p-cutoff`)&enrichment$p.adjust<=as.numeric(p$`fdr-cutoff`)}
   significant<-if(nrow(enrichment))enrichment[enrichment$significant,,drop=FALSE]else enrichment
   readr::write_csv(enrichment,file.path(run_enrich,paste0("go_",tolower(ontology),"_all.csv")),na="");readr::write_csv(significant,file.path(run_enrich,paste0("go_",tolower(ontology),"_significant.csv")),na="")
   simplified<-data.frame();if(identical(p$simplify,"true")&&nrow(significant)){simplified<-simplify_terms(significant,ann,as.numeric(p$`simplify-cutoff`));readr::write_csv(simplified,file.path(run_enrich,paste0("go_",tolower(ontology),"_simplified.csv")),na="")}
-  summaries[[ontology]]<-data.frame(ontology=ontology,annotated_proteins=length(unique(ann$entity_id)),terms_tested=nrow(enrichment),significant_terms=nrow(significant))
+  terms_tested<-if(nrow(enrichment))sum(is.finite(enrichment$pvalue))else 0L
+  enrichment_status<-if(!length(intersect(target_entities,background_entities))||!length(setdiff(background_entities,target_entities)))"Not applicable" else if(!terms_tested)"No eligible terms" else "Tested"
+  summaries[[ontology]]<-data.frame(ontology=ontology,annotated_proteins=length(unique(ann$entity_id)),terms_tested=terms_tested,significant_terms=nrow(significant),enrichment_status=enrichment_status)
   tables_for_book[[paste(ontology,"frequency")]]<-frequency;tables_for_book[[paste(ontology,"enrichment")]]<-enrichment
   topn<-as.integer(p$`top-n`)
   if(nrow(frequency)){plotdata<-head(frequency,topn);q<-ggplot2::ggplot(plotdata,ggplot2::aes(reorder(Description,Protein_count),Protein_count))+ggplot2::geom_col(fill="#2563EB")+ggplot2::coord_flip()+ggplot2::labs(x="GO term",y="Number of proteins",title=paste("GO frequency",ontology,"(not enrichment)"))+ggplot2::theme_minimal();save_plot(q,paste0("go_",tolower(ontology),"_frequency"))}

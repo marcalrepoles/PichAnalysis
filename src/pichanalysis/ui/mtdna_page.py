@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
     QProgressBar, QPushButton, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget)
 
+from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
 from ..core.mtdna_analysis import (MtdnaParameters, list_mtdna_runs, map_mtdna_experiment,
     read_mtdna_outputs, run_mtdna_analysis)
 
@@ -48,7 +49,7 @@ class MtdnaPage(QWidget):
         super().__init__()
         self.manager, self.project, self.outputs = manager, None, None
         self._frames = {}; self.mapping_frame = pd.DataFrame(); self._running = False
-        self.database = QLabel(); self.database.setWordWrap(True)
+        self.database = DatabaseDescription(); self.database.setWordWrap(True)
         self.open_database = QPushButton("Open Database Manager")
         self.target = QComboBox(); self.background = QComboBox()
         self.manual = QTableWidget(); self.manual.setColumnCount(6)
@@ -82,7 +83,8 @@ class MtdnaPage(QWidget):
             self.background_help,QLabel("4. Analysis settings"),self.advanced,
             QLabel("Evidence related to mtDNA does not by itself establish direct mtDNA binding."),
             self.readiness,self.run_button,self.progress,self.running_text): config_layout.addWidget(widget)
-        self.tabs = QTabWidget(); self.tabs.addTab(config,"Configuration")
+        compact_database_details(config.layout(), self.database, self.open_database, "mtDNA Evidence")
+        self.tabs = QTabWidget(); self.tabs.addTab(scrollable_configuration(config, self.run_button),"Configuration")
         self.tables = {key:QTableWidget() for key,_ in self.TABLES}
         self.search = QLineEdit(); self.search.setPlaceholderText("Search gene, Gene ID, UniProt, category, GO term, MitoPathway or source")
         self.enrichment_filter = QComboBox(); self.enrichment_filter.addItem("All tested",False)

@@ -22,7 +22,7 @@ from .entity_identity import (CrossModuleMatch, EntityContext, IdentityType,
     InputLineage, MatchStatus, tokens)
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 IDENTITY_COLUMNS = {
     IdentityType.UNIPROT: ("uniprot_accession", "uniprot_accessions", "original_uniprot", "canonical_uniprot", "UniProt"),
     IdentityType.GENE_SYMBOL: ("gene_symbol", "gene_symbols", "Gene_symbol"),
@@ -354,13 +354,18 @@ def rebuild_cross_module_index(project, registry=None):
                 run_root = _run_root(project, adapter.module_id, run_id, outputs)
                 lineage = _quantitative_lineage(outputs, adapter.module_id, project_id)
                 snapshot = _first(meta, SNAPSHOT_FIELDS)
+                partial = meta.get("completion_status") == "Partial"
+                status = "Partial" if partial else "Ready"
+                detail = "Partial run: one or more figure artifacts failed." if partial else lineage.source
                 connection.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (adapter.module_id, run_id, "Ready", str(run_root),
+                    (adapter.module_id, run_id, status, str(run_root),
                     str(meta.get("created_at", meta.get("started_at", ""))), snapshot,
-                    project_id, lineage.frozen_input_hash, lineage.matrix_hash, lineage.source))
+                    project_id, lineage.frozen_input_hash, lineage.matrix_hash, detail))
                 manifest_runs.append({"module": adapter.module_id, "run_id": run_id,
-                    "path": str(run_root), "status": "Ready", "snapshot": snapshot,
+                    "path": str(run_root), "status": status, "snapshot": snapshot,
                     "artifact_hashes": _artifact_hashes(run_root)})
+                if partial:
+                    continue
                 for table_name in adapter.record_tables:
                     frame = _frame_for(adapter, outputs, table_name)
                     if not isinstance(frame, pd.DataFrame):
@@ -538,7 +543,7 @@ def open_cross_module_index(project, registry=None):
             if manifest["schema_version"] == SCHEMA_VERSION and recorded == current:
                 unchanged = all(item.get("artifact_hashes", {}) ==
                     _artifact_hashes(Path(item["path"])) for item in manifest["runs"]
-                    if item.get("status") == "Ready")
+                    if item.get("status") in {"Ready", "Partial"})
                 if unchanged:
                     return index
         except (OSError, ValueError, KeyError):

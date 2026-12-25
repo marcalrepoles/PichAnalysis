@@ -57,9 +57,10 @@ mtdna_enrichment <- function(categories,memberships,target,background,minimum_ov
   for(i in seq_len(nrow(categories))) {
     category <- as.character(categories$category[i]);members <- unique(as.character(membership$entity_key[membership$category==category]))
     hits <- sort(intersect(target,members));a <- length(hits)
-    if(a<minimum_overlap) {
+    reason <- if(!length(target)) "empty_target" else if(!length(reference)) "empty_reference" else if(a<minimum_overlap) "below_minimum_overlap" else ""
+    if(nzchar(reason)) {
       excluded[[length(excluded)+1L]] <- data.frame(category=category,
-        display_name=as.character(categories$display_name[i]),Target_count=a,reason="below_minimum_overlap")
+        display_name=as.character(categories$display_name[i]),Target_count=a,reason=reason)
       next
     }
     c <- length(intersect(reference,members));b <- length(target)-a;d <- length(reference)-c
@@ -118,7 +119,7 @@ mtdna_plots <- function(run,frequency,sources,enrichment,evidence,comparison,top
   mtdna_plot(at("source_count_distribution"),function()graphics::barplot(sources$distribution$entity_count,
     names.arg=as.character(0:3),main="Number of independent evidence sources per target entity",
     xlab="Source count",ylab="Target entities"))
-  mtdna_plot(at("enrichment_dot_plot"),function() {
+  if (!any(enrichment$excluded$reason %in% c("empty_target","empty_reference"))) mtdna_plot(at("enrichment_dot_plot"),function() {
     shown <- enrichment$significant
     title <- "Significant mtDNA evidence category enrichment"
     if(!nrow(shown)) {shown <- enrichment$all;title <- "All tested categories (none met selected FDR)"}

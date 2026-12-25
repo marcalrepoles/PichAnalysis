@@ -37,6 +37,17 @@ def r_script(name: str) -> Path:
         raise FileNotFoundError(f"Required PichAnalysis R script is missing: {name}")
     return path
 
+def analysis_graphs(root: Path, metadata: dict, *, historical: bool, folder: str = "graphs") -> Path:
+    """Prefer the graph directory belonging to the recorded latest run."""
+    run_id = metadata.get("run_id")
+    if not historical and isinstance(run_id, str) and run_id not in {"", ".", ".."}:
+        if all(char not in run_id for char in "/\\:"):
+            candidate = root / "runs" / run_id / folder
+            if candidate.is_dir():
+                return candidate
+    return root / folder
+
+
 def branding_asset(name: str) -> Path:
     """Locate an application-owned image in source or frozen builds."""
     if name not in {"icon.ico", "splash.png"}:

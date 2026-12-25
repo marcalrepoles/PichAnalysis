@@ -99,11 +99,13 @@ overall_mitocarta_enrichment <- function(membership, target, background, alterna
   reference <- setdiff(background, target); reference_rows <- membership[membership$canonical_gene_key %in% reference, , drop=FALSE]
   a <- sum(target_rows$is_mitocarta); b <- nrow(target_rows)-a; c <- sum(reference_rows$is_mitocarta); d <- nrow(reference_rows)-c
   matrix_value <- matrix(c(a,c,b,d), nrow=2, dimnames=list(c("Target","Background outside target"),c("MitoCarta","non-MitoCarta")))
-  fit <- tryCatch(stats::fisher.test(matrix_value, alternative=alternative), error=function(e) NULL)
+  estimable <- all(rowSums(matrix_value) > 0) && all(colSums(matrix_value) > 0)
+  fit <- if (estimable) stats::fisher.test(matrix_value, alternative=alternative) else NULL
   data.frame(target_mitocarta=a,target_non_mitocarta=b,reference_mitocarta=c,reference_non_mitocarta=d,
     odds_ratio=if(is.null(fit))NA_real_ else unname(fit$estimate),ci_low=if(is.null(fit))NA_real_ else fit$conf.int[[1]],
     ci_high=if(is.null(fit))NA_real_ else fit$conf.int[[2]],p_value=if(is.null(fit))NA_real_ else fit$p.value,
-    alternative=alternative,stringsAsFactors=FALSE)
+    alternative=alternative, status=if (estimable) "Tested" else "Not estimable",
+    stringsAsFactors=FALSE)
 }
 
 annotation_frequency <- function(annotation, target_mito, label) {
@@ -121,6 +123,9 @@ annotation_enrichment <- function(annotation, target_mito, background_mito, labe
   pairs <- unique(annotation[annotation$gene_symbol %in% background_mito$gene_symbol,c(label,"gene_symbol"),drop=FALSE]);terms <- unique(pairs[[label]])
   template <- data.frame(term=character(),Target_count=integer(),Target_MitoCarta_size=integer(),Background_count=integer(),Background_MitoCarta_size=integer(),GeneRatio=numeric(),BgRatio=numeric(),p_value=numeric(),FDR=numeric(),Genes=character(),stringsAsFactors=FALSE);names(template)[1]<-label
   if (!length(terms)) return(list(tested=template,excluded=template))
+  if (!nrow(target_mito) || !length(setdiff(background_mito$gene_symbol, target_mito$gene_symbol))) {
+    return(list(tested=template,excluded=template))
+  }
   rows <- do.call(rbind,lapply(terms,function(term){genes<-unique(pairs$gene_symbol[pairs[[label]]==term]);hits<-intersect(target_mito$gene_symbol,genes);data.frame(term=term,Target_count=length(hits),Target_MitoCarta_size=nrow(target_mito),Background_count=length(genes),Background_MitoCarta_size=nrow(background_mito),GeneRatio=if(nrow(target_mito))length(hits)/nrow(target_mito) else 0,BgRatio=if(nrow(background_mito))length(genes)/nrow(background_mito) else 0,p_value=NA_real_,FDR=NA_real_,Genes=paste(sort(hits),collapse=";"),stringsAsFactors=FALSE)}));names(rows)[1]<-label
   eligible <- rows$Target_count>=as.integer(minimum_overlap);tested<-rows[eligible,,drop=FALSE];excluded<-rows[!eligible,,drop=FALSE]
   if(nrow(tested)){tested$p_value<-vapply(seq_len(nrow(tested)),function(i)stats::phyper(tested$Target_count[i]-1,tested$Background_count[i],tested$Background_MitoCarta_size[i]-tested$Background_count[i],tested$Target_MitoCarta_size[i],lower.tail=FALSE),numeric(1));tested$FDR<-stats::p.adjust(tested$p_value,"BH");tested<-tested[order(tested$FDR,tested$p_value,-tested$Target_count),]}

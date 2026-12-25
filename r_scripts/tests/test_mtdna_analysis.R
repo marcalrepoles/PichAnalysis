@@ -17,6 +17,8 @@ sources <- mtdna_sources(evidence,target)
 stopifnot(sources$agreement$source_count[1]==2L,sum(sources$distribution$entity_count)==4L,
   sources$frequency$target_entity_count[sources$frequency$source=="MitoCarta"]==2L)
 enrichment <- mtdna_enrichment(categories,membership,target,background,minimum_overlap=2L,fdr_cutoff=.05)
+identical_sets <- mtdna_enrichment(categories,membership,target,target,minimum_overlap=1L)
+stopifnot(nrow(identical_sets$all)==0, all(identical_sets$excluded$reason=="empty_reference"))
 expected <- fisher.test(matrix(c(3,1,0,6),nrow=2,byrow=TRUE),alternative="greater")$p.value
 stopifnot(isTRUE(all.equal(enrichment$all$p_value[1],expected)),
   isTRUE(all.equal(enrichment$all$FDR,p.adjust(enrichment$all$p_value,method="BH"))),

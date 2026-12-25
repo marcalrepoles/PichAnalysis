@@ -1,5 +1,6 @@
 """Browse and manage default, project custom, and historical R scripts."""
 from __future__ import annotations
+from .dialog_folders import remembered_file
 
 import shutil
 from pathlib import Path
@@ -139,7 +140,7 @@ class ScriptsPage(QWidget):
 
     def import_script(self) -> None:
         if not self.project_root: return self._error(ScriptVersionError("Open a project first."))
-        filename, _ = QFileDialog.getOpenFileName(self, "Import R script", "", "R scripts (*.R *.r)")
+        filename, _ = remembered_file(self, "script_import", "Import R script", "", "R scripts (*.R *.r)")
         if not filename: return
         name, accepted = QInputDialog.getText(self, "Custom script path",
             "Relative path in project (for example 03_go_analysis.R or lib/common.R):", text=Path(filename).name)
@@ -153,7 +154,7 @@ class ScriptsPage(QWidget):
     def export_script(self) -> None:
         selected = self._current()
         if not selected: return
-        filename, _ = QFileDialog.getSaveFileName(self, "Export R script", selected[1].name, "R scripts (*.R)")
+        filename, _ = remembered_file(self, "script_export", "Export R script", selected[1].name, "R scripts (*.R)", save=True)
         if filename:
             try: shutil.copy2(selected[1], filename)
             except OSError as error: self._error(error)

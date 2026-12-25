@@ -1,5 +1,5 @@
 from __future__ import annotations
-from .resources import r_script, r_scripts_dir
+from .resources import r_script, r_scripts_dir, analysis_graphs
 
 import json
 from dataclasses import dataclass
@@ -109,7 +109,7 @@ def read_interpro_pfam_outputs(project:Project,run_id:str|None=None):
     mandatory={name:root/path for name,path in files.items()};mandatory.update(metadata=metadata_path,workbook=root/"InterPro_Pfam_analysis.xlsx");missing=[str(path) for path in mandatory.values() if not path.is_file()]
     if missing:raise MissingInterProPfamOutputError("Missing expected output: "+", ".join(missing))
     try:
-        frames={name:pd.read_csv(root/path) for name,path in files.items()};metadata=json.loads(metadata_path.read_text(encoding="utf-8"));return InterProPfamOutputs(*[frames[name] for name in files],metadata,tuple(sorted((root/"plots").glob("*.*"))),mandatory["workbook"],root,project.root/"scripts/runs"/f"{metadata['run_id']}_interpro_pfam")
+        frames={name:pd.read_csv(root/path) for name,path in files.items()};metadata=json.loads(metadata_path.read_text(encoding="utf-8"));return InterProPfamOutputs(*[frames[name] for name in files],metadata,tuple(sorted(analysis_graphs(root,metadata,historical=bool(run_id),folder="plots").glob("*.*"))),mandatory["workbook"],root,project.root/"scripts/runs"/f"{metadata['run_id']}_interpro_pfam")
     except (OSError,ValueError,KeyError,json.JSONDecodeError) as exc:raise MissingInterProPfamOutputError(f"Invalid InterPro/Pfam outputs: {exc}") from exc
 
 

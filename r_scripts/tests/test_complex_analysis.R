@@ -32,6 +32,8 @@ stopifnot(zero$covered_component_groups[1]==0,zero$coverage_class[1]=="no_detect
 # One-sided Fisher greater: 3 target hits, 1 reference hit, 5 target and 5 reference proteins.
 small <- coverage[1,,drop=FALSE];small$expected_possible_proteins <- "P1;P2;P3;P4"
 e <- complex_enrichment(small,c("P1","P2","P3","T1","T2"),c("P1","P2","P3","P4","T1","T2","R1","R2","R3","R4"),minimum_overlap=3)
+identical_sets <- complex_enrichment(small,c("P1","P2"),c("P1","P2"),minimum_overlap=1)
+stopifnot(nrow(identical_sets$all)==0, all(identical_sets$excluded$reason=="empty_reference"))
 expected <- stats::fisher.test(matrix(c(3,2,1,4),nrow=2,byrow=TRUE),alternative="greater")$p.value
 stopifnot(isTRUE(all.equal(e$all$p_value,expected,tolerance=1e-12)),e$all$Reference_count==1,e$all$Reference_size==5)
 many <- rbind(small,small,small);many$complex_id <- c("CPX-10","CPX-11","CPX-12");many$expected_possible_proteins <- c("P1;P2;P3;P4","P1;P2;R1","P1")

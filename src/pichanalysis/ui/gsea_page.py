@@ -1,5 +1,6 @@
 """Preranked GSEA configuration and frozen run browser."""
 from __future__ import annotations
+from .analysis_layout import scrollable_configuration
 
 from pathlib import Path
 
@@ -69,12 +70,12 @@ class GSEAPage(QWidget):
         self.run_button = QPushButton("Run GSEA")
         self.preview_button.clicked.connect(self.preview)
         self.run_button.clicked.connect(self.execute)
-        form.addRow(self.preview_button, self.run_button)
+        form.addRow(self.preview_button)
         self.summary = QLabel("Select a differential run and review the ranking before execution.")
         self.summary.setWordWrap(True); form.addRow(self.summary)
         self.preview_table = QTableWidget(); form.addRow(self.preview_table)
         self.excluded_table = QTableWidget(); form.addRow("Excluded entities and reasons", self.excluded_table)
-        self.tabs.addTab(config, "Configure")
+        self.tabs.addTab(scrollable_configuration(config, self.run_button), "Configure")
         results = QWidget(); layout = QVBoxLayout(results)
         self.history = QComboBox(); self.history.currentTextChanged.connect(self.show_run)
         layout.addWidget(self.history)

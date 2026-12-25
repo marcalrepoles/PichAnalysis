@@ -37,7 +37,9 @@ class CrossModuleExplorer(QWidget):
         self.source_table.setHorizontalHeaderLabels(["Module", "Run", "Type", "Feature", "Source row", "Identifier"])
         layout.addWidget(QLabel("Select a source feature or entity")); layout.addWidget(self.source_table, 1)
         self.identity = QPlainTextEdit(); self.identity.setReadOnly(True)
-        layout.addWidget(self.identity)
+        self.entity = QLabel("Select a source record to see its biological identity.")
+        self.entity.setWordWrap(True)
+        layout.addWidget(self.entity)
         self.cross_lineage = QCheckBox("Include matches from other input lineages")
         layout.addWidget(self.cross_lineage)
         caveat = QLabel("A biological identifier match from another input lineage does not represent the same experimental feature.")
@@ -46,7 +48,24 @@ class CrossModuleExplorer(QWidget):
         self.matches_table.setHorizontalHeaderLabels(["Module", "Run", "Run date", "Database snapshot", "Match", "Match basis", "Target", "Details"])
         layout.addWidget(self.matches_table, 2)
         self.details = QPlainTextEdit(); self.details.setReadOnly(True)
-        layout.addWidget(self.details)
+        details_toggle = QCheckBox("Technical details")
+        layout.addWidget(details_toggle)
+        technical = QWidget()
+        technical_layout = QHBoxLayout(technical)
+        technical_layout.setContentsMargins(0, 0, 0, 0)
+        technical_layout.addWidget(self.identity)
+        technical_layout.addWidget(self.details)
+        layout.addWidget(technical)
+
+        def toggle_details(show):
+            technical.setVisible(show)
+            for column in (1, 3, 4):
+                self.source_table.setColumnHidden(column, not show)
+            for column in (1, 3, 7):
+                self.matches_table.setColumnHidden(column, not show)
+
+        toggle_details(False)
+        details_toggle.toggled.connect(toggle_details)
         actions = QHBoxLayout()
         self.open_button = QPushButton("Open in analysis")
         self.open_button.setEnabled(False)
@@ -74,6 +93,7 @@ class CrossModuleExplorer(QWidget):
         self.biological_context_button.setEnabled(False)
         self.source_table.setRowCount(0); self.matches_table.setRowCount(0)
         self.identity.clear(); self.details.clear()
+        self.entity.setText("Select a source record to see its biological identity.")
         self.status.setText("Search the local index or select a feature in another analysis."
             if project else "Open a project to explore existing runs.")
 
@@ -107,6 +127,7 @@ class CrossModuleExplorer(QWidget):
         self.status.setText(f"{len(self.source_records)} source records found. Select one; ambiguous results are never chosen automatically.")
         self.context = None; self.matches = []
         self.matches_table.setRowCount(0); self.identity.clear(); self.details.clear()
+        self.entity.setText("Select a source record to see its biological identity.")
         self.open_button.setEnabled(False)
 
     def explore_feature(self, module_id, run_id, feature_id):
@@ -146,6 +167,10 @@ class CrossModuleExplorer(QWidget):
         record = self.source_records[row]
         self.context = self.index.context(record["id"])
         context = self.context
+        genes = ", ".join(context.gene_symbols)
+        proteins = ", ".join(context.uniprot_accessions)
+        identity = " | ".join(value for value in (genes, proteins) if value)
+        self.entity.setText(identity or context.original_identifier or "No biological identifier recorded.")
         self.biological_context_button.setEnabled(True)
         lines = [f"Source module: {context.source_module}", f"Source run: {context.source_run_id}",
             f"Source result type: {context.source_result_type}",
