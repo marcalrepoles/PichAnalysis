@@ -17,6 +17,7 @@ import pandas as pd
 
 from .project import Project
 from .reactome_interactive import parse_reactome_pair
+from .pathway_resources import kegg_release, supplemental_paths
 
 
 @dataclass(frozen=True)
@@ -230,6 +231,16 @@ class KEGGPathwayRepository:
         frame["snapshot_id"] = self.snapshot.name
         frame["has_structure"] = frame.pathway_id.map(lambda value: (self.snapshot / "kgml" / f"{value}.xml").is_file())
         frame["has_diagram"] = frame.pathway_id.map(lambda value: (self.snapshot / "images" / f"{value}.png").is_file())
+        supplements = self.snapshot / "supplemental_pathways"
+        release = kegg_release(self.snapshot)
+        if release and supplements.is_dir():
+            for folder in supplements.iterdir():
+                cached = supplemental_paths(self.snapshot, folder.name, release)
+                selection = frame.pathway_id.eq(folder.name)
+                if "pathway.xml" in cached:
+                    frame.loc[selection, "has_structure"] = True
+                if "image.png" in cached:
+                    frame.loc[selection, "has_diagram"] = True
         frame["map_scope"] = reference.map({True:"reference",False:"organism-specific"})
         return frame
 
@@ -291,6 +302,10 @@ class KEGGPathwayRepository:
         item = row.iloc[0]
         kgml = self.snapshot / "kgml" / f"{pathway_id}.xml"
         image = self.snapshot / "images" / f"{pathway_id}.png"
+        release = kegg_release(self.snapshot)
+        supplementary = supplemental_paths(self.snapshot, pathway_id, release) if release else {}
+        kgml = kgml if kgml.is_file() else supplementary.get("pathway.xml", kgml)
+        image = image if image.is_file() else supplementary.get("image.png", image)
         reference = PathwayRef("KEGG", pathway_id, str(item.organism_code), str(item.tax_id), self.snapshot.name)
         files = []
         for path in (kgml, image, self.snapshot / "entries" / f"{pathway_id}.txt"):
@@ -302,6 +317,8 @@ class KEGGPathwayRepository:
                       "license": self.manifest.get("license", "KEGG terms apply; redistribution is not implied"),
                       "obtained_at": self.manifest.get("completed_at", self.manifest.get("created_at", "Unknown")),
                       "files": files}
+        if supplementary:
+            provenance["supplemental_manifest"] = f"supplemental_pathways/{pathway_id}/manifest.json"
         if kgml.is_file():
             model = parse_kgml(kgml.read_bytes(), reference, image_path=image if image.is_file() else None,
                                kgml_path=kgml, provenance=provenance)
@@ -423,6 +440,12 @@ class ReactomePathwayRepository:
             if row["child"] in names and row["parent"] in names:parents.setdefault(row["child"],[]).append(names[row["parent"]])
         pathways["pathway_id"]=pathways.stable_id;pathways["organism_code"]="R-HSA";pathways["tax_id"]=str(self.manifest.get("tax_id","9606"));pathways["category"]=pathways.stable_id.map(lambda value:"; ".join(parents.get(value,[])) or "Top-level or unavailable")
         pathways["source"]="Reactome";pathways["version"]=str(self.manifest.get("release_version") or "Unknown");pathways["snapshot_id"]=self.snapshot.name;interactive=set(self.database.interactive_index(self.snapshot));pathways["has_structure"]=pathways.stable_id.str.upper().isin(interactive);index=self._diagram_index();pathways["has_diagram"]=pathways.stable_id.str.upper().isin(index)|pathways["has_structure"];pathways["map_scope"]="curated pathway database";pathways["inference_status"]="Not documented by installed flat files"
+        supplements=self.snapshot/"supplemental_pathways"
+        if supplements.is_dir():
+            for folder in supplements.iterdir():
+                cached=supplemental_paths(self.snapshot,folder.name,str(self.manifest.get("release_version") or ""))
+                if {"layout.json","graph.json"} <= cached.keys():
+                    pathways.loc[pathways.stable_id.eq(folder.name),["has_structure","has_diagram"]]=True
         return pathways[["pathway_id","name","organism_code","tax_id","category","source","version","snapshot_id","has_structure","has_diagram","map_scope","inference_status"]]
 
     def search(self,query="",*,organism="",category="",exact=False)->pd.DataFrame:
@@ -461,6 +484,11 @@ class ReactomePathwayRepository:
         summaries=self._table("pathway2summation.txt",("pathway_id","summary"));summary="; ".join(summaries.loc[summaries.pathway_id.eq(pathway_id),"summary"].tolist())
         diagram_info=self.manifest.get("components",{}).get("diagrams",{});provenance={"source":"Reactome","version":str(row.version),"snapshot_id":self.snapshot.name,"organism":"Homo sapiens","tax_id":str(row.tax_id),"license":"Data: CC0; pathway diagrams: CC BY 4.0","obtained_at":self.manifest.get("retrieved_at",self.manifest.get("download_completed_at","Unknown")),"files":files,"summary":summary,"structure_origin":"Reactome flat mapping and hierarchy files","diagram_origin":diagram_info.get("source_url",diagram_info.get("source","Unknown")),"image_structure_compatible":False}
         interactive=self.database.interactive_paths(pathway_id,self.snapshot)
+        if not interactive:
+            pair=supplemental_paths(self.snapshot,pathway_id,str(row.version))
+            if "layout.json" in pair and "graph.json" in pair:
+                interactive=(pair["layout.json"],pair["graph.json"])
+                provenance["supplemental_manifest"]=f"supplemental_pathways/{pathway_id}/manifest.json"
         if interactive:
             native=parse_reactome_pair(interactive[0].read_bytes(),interactive[1].read_bytes(),pathway_id);entity_by_db={}
             for node in native.graph_nodes:

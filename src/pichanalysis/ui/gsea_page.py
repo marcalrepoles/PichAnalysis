@@ -1,5 +1,6 @@
 """Preranked GSEA configuration and frozen run browser."""
 from __future__ import annotations
+from .dialog_folders import remembered_directory, remembered_save
 from .analysis_layout import scrollable_configuration
 
 from pathlib import Path
@@ -159,7 +160,7 @@ class GSEAPage(QWidget):
                     if path.is_dir() and (path / "manifest.json").is_file()), reverse=True))
 
     def browse_project(self, widget):
-        folder = QFileDialog.getExistingDirectory(self, "Select PichAnalysis project")
+        folder = remembered_directory(self,"project_open", "Select PichAnalysis project")
         if folder: widget.setText(folder)
 
     def load_source_runs(self, widget, combo):
@@ -209,7 +210,7 @@ class GSEAPage(QWidget):
 
     def export_comparison_plot(self):
         if not self.comparison_root: return
-        folder = QFileDialog.getExistingDirectory(self, "Export NES comparison")
+        folder = remembered_directory(self,"graph_export", "Export NES comparison")
         if not folder: return
         try:
             plot_comparison(self.comparison_root, self.runtime, Path(folder) / "nes_comparison")
@@ -321,14 +322,14 @@ class GSEAPage(QWidget):
     def export_results(self):
         if not self.current: return
         name = self.export_choice.currentText()
-        filename, _ = QFileDialog.getSaveFileName(self, "Export GSEA table", f"gsea_{name}.csv", "CSV (*.csv)")
+        filename, _ = remembered_save(self,"table_export", "Export GSEA table", f"gsea_{name}.csv", "CSV (*.csv)")
         if filename:
             import shutil
             shutil.copy2(self.current["root"] / f"{name}.csv", Path(filename))
 
     def export_comparison(self):
         if not self.comparison_root: return
-        filename, _ = QFileDialog.getSaveFileName(self, "Export GSEA comparison", "gsea_comparison.csv", "CSV (*.csv)")
+        filename, _ = remembered_save(self,"table_export", "Export GSEA comparison", "gsea_comparison.csv", "CSV (*.csv)")
         if filename:
             import shutil
             shutil.copy2(self.comparison_root / "comparison.csv", Path(filename))
@@ -340,7 +341,7 @@ class GSEAPage(QWidget):
                    for i in range(self.result_table.columnCount())]
         collection = self.result_table.item(row, headers.index("collection")).text()
         set_id = self.result_table.item(row, headers.index("set_id")).text()
-        folder = QFileDialog.getExistingDirectory(self, "Export enrichment curve")
+        folder = remembered_directory(self,"graph_export", "Export enrichment curve")
         if not folder: return
         try:
             plot_enrichment(self.project, self.current["metadata"]["run_id"], collection,
@@ -365,7 +366,7 @@ class GSEAPage(QWidget):
 
     def export_plots(self):
         if not self.current: return
-        folder = QFileDialog.getExistingDirectory(self, "Export GSEA summary plots")
+        folder = remembered_directory(self,"graph_export", "Export GSEA summary plots")
         if not folder: return
         try:
             plot_summary(self.project, self.current["metadata"]["run_id"], self.runtime, Path(folder))

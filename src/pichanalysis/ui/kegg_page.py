@@ -1,6 +1,8 @@
 from __future__ import annotations
+from .dialog_folders import remembered_save
 from .analysis_layout import show_run_status
 from .protein_selection import ProteinSelection
+from ..core.pathway_resources import kegg_release, supplemental_paths
 from .scientific_table import scientific_item, size_scientific_headers
 from pathlib import Path
 from PySide6.QtCore import Signal,Qt
@@ -54,11 +56,18 @@ class KEGGPage(QWidget):
   self.run.clicked.connect(self._emit);self.open_database.clicked.connect(self.open_database_requested);self.pathway.currentIndexChanged.connect(self._show_pathway);self.fit.clicked.connect(self.fit_to_window);self.actual.clicked.connect(lambda:self._set_scale(1));self.zoom_in.clicked.connect(lambda:self._set_scale(self.scale*1.25));self.zoom_out.clicked.connect(lambda:self._set_scale(self.scale/1.25));self.export.clicked.connect(self._export);self.protein.currentIndexChanged.connect(self._show_protein_paths);self.open_path.clicked.connect(self._open_selected_path);self.history.currentTextChanged.connect(self._load_history)
  def set_project(self,project:Project|None):
   self.project=project;self.target.clear();self.background.clear()
+  self.outputs=None
+  self.history.blockSignals(True);self.history.clear()
+  self.pathway.clear();self.protein.clear();self.image.clear();self.overlay=None
+  self.export.setEnabled(False)
+  for table in (self.summary,self.frequency,self.enrichment,self.proteins,self.protein_paths):
+   table.setRowCount(0)
   self.manual.load_catalog(project)
   if project:
    for key,label in available_sets(project).items():self.target.addItem(label,key);self.background.addItem(label,key)
    i=self.background.findData("mapped");self.background.setCurrentIndex(max(i,0))
    self.background.insertItem(0,"All KEGG-mapped genes in the experiment","all_experiment");self.background.setCurrentIndex(0);self.history.addItems(list_kegg_runs(project))
+  self.history.setCurrentIndex(-1);self.history.blockSignals(False)
   state=kegg_readiness(project,self.manager);ok,msg=self.manager.pathway_analysis_compatibility();snap=self.manager.active_snapshot();self.database.setText(f"KEGG database\nStatus: {msg}\nSnapshot: {snap.name if snap else '—'}")
   self.ready.setText(state.reason);self.run.setEnabled(state.ready)
  def _emit(self):
@@ -87,6 +96,8 @@ class KEGGPage(QWidget):
    snap=(root/recorded if root is not None and isinstance(recorded,str)
          and recorded not in {".",".."} and all(char not in recorded for char in "/\\:") else None)
   image=snap/"images"/f"{pid}.png" if snap else None
+  if snap and not image.is_file() and (release:=kegg_release(snap)):
+   image=supplemental_paths(snap,pid,release).get("image.png",image)
   self.resource_status.setText("Official pathway image unavailable in the run's local KEGG snapshot.")
   if image and image.is_file():
    original=QImage(str(image))
@@ -115,7 +126,7 @@ class KEGGPage(QWidget):
   if self.overlay is not None:self._set_scale(min(self.scroll.viewport().width()/self.overlay.width(),self.scroll.viewport().height()/self.overlay.height()))
  def _export(self):
   if self.overlay is None:return
-  pid=self.pathway.currentData();internal=self.project.root/"analyses/KEGG/pathways"/pid/"highlighted.png";export_overlay(self.overlay,internal);name,_=QFileDialog.getSaveFileName(self,"Export Highlighted Pathway",f"{pid}_highlighted.png","PNG (*.png)")
+  pid=self.pathway.currentData();internal=self.project.root/"analyses/KEGG/pathways"/pid/"highlighted.png";export_overlay(self.overlay,internal);name,_=remembered_save(self,"graph_export","Export Highlighted Pathway",f"{pid}_highlighted.png","PNG (*.png)")
   if name:
    try:export_overlay(self.overlay,Path(name))
    except OSError as e:QMessageBox.warning(self,"Export failed",str(e))

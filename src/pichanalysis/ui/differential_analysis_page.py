@@ -1,5 +1,6 @@
 """Two-stage, offline Differential Analysis interface over frozen R artifacts."""
 from __future__ import annotations
+from .dialog_folders import remembered_save
 
 import json
 import shutil
@@ -772,7 +773,8 @@ class DifferentialAnalysisPage(QWidget):
             4: self._frames.get("model_audit")}.get(index)
 
     def _save_path(self, title, name, filter):
-        return QFileDialog.getSaveFileName(self, title, name, filter)[0]
+        purpose="graph_export" if Path(name).suffix.lower() in {".png",".pdf",".svg"} else "table_export"
+        return remembered_save(self, purpose, title, name, filter)[0]
 
     def _export_table(self):
         frame = self._current_frame()

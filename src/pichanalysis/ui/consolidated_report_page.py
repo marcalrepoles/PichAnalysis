@@ -1,5 +1,6 @@
 """Explicit, offline builder and history viewer for Consolidated Reports."""
 from __future__ import annotations
+from .dialog_folders import remembered_directory
 from .dialog_folders import remembered_file
 
 from PySide6.QtCore import QThread, Qt, QUrl, Signal
@@ -337,7 +338,7 @@ class ConsolidatedReportPage(QWidget):
         if not report_id or not self.project:
             return
         if kind == "bundle":
-            parent = QFileDialog.getExistingDirectory(self, "Choose export parent folder")
+            parent = remembered_directory(self,"report_export", "Choose export parent folder")
             if not parent:
                 return
             from pathlib import Path

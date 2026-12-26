@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .figure_preview import FigurePreview
 
 from collections import Counter
 from pathlib import Path
@@ -58,8 +59,7 @@ class PresencePage(QWidget):
         results_layout.addWidget(self.table,1); results_layout.addWidget(self.detail)
         actions=QHBoxLayout(); self.export_table=QPushButton("Export current table..."); self.export_workbook=QPushButton("Export workbook...")
         actions.addWidget(self.export_table); actions.addWidget(self.export_workbook); results_layout.addLayout(actions)
-        self.graph_picker=QComboBox(); self.graph_image=QLabel("No graph available."); self.graph_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.graph_image.setMinimumHeight(300); self.graph_image.setScaledContents(False)
+        self.graph_picker=QComboBox(); self.graph_image=FigurePreview("No graph available.")
         self.export_graph=QPushButton("Export graph..."); self.open_graphs=QPushButton("Open graphs folder")
         graphs=QWidget(); graph_layout=QVBoxLayout(graphs); graph_layout.addWidget(self.graph_picker); graph_layout.addWidget(self.graph_image,1)
         graph_actions=QHBoxLayout(); graph_actions.addWidget(self.export_graph); graph_actions.addWidget(self.open_graphs); graph_layout.addLayout(graph_actions)
@@ -142,4 +142,4 @@ class PresencePage(QWidget):
     def _show_graph(self) -> None:
         path=self.graph_picker.currentData()
         if path:
-            pixmap=QPixmap(str(path)); self.graph_image.setPixmap(pixmap.scaled(self.graph_image.size(),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+            self.graph_image.setPixmap(QPixmap(str(path)))

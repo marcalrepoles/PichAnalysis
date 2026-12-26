@@ -3,6 +3,7 @@
 Geometry, dragging and display filters never modify scientific CSV artifacts.
 """
 from __future__ import annotations
+from .dialog_folders import remembered_save
 
 import math
 from pathlib import Path
@@ -212,5 +213,5 @@ class StringNetworkViewer(QWidget):
             pixmap=QPixmap(bounds.size().toSize());pixmap.fill(Qt.GlobalColor.white)
             painter=QPainter(pixmap);self.scene.render(painter,QRectF(pixmap.rect()),bounds);painter.end();pixmap.save(str(path),"PNG")
     def export_image_dialog(self):
-        path,_=QFileDialog.getSaveFileName(self,"Export network image","string_network.png","PNG (*.png);;PDF (*.pdf);;SVG (*.svg)")
+        path,_=remembered_save(self,"graph_export","Export network image","string_network.png","PNG (*.png);;PDF (*.pdf);;SVG (*.svg)")
         if path:self.export_image(path)

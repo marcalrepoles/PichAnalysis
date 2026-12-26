@@ -1,5 +1,6 @@
 """Offline Proteomics QC explorer. Scientific values come only from persisted R runs."""
 from __future__ import annotations
+from .dialog_folders import remembered_save
 
 import shutil
 from pathlib import Path
@@ -510,7 +511,7 @@ class ProteomicsQCPage(QWidget):
         frame = self._current_frame()
         if frame is None:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export current table", "Proteomics_QC_table.csv", "CSV (*.csv)")
+        path, _ = remembered_save(self,"table_export", "Export current table", "Proteomics_QC_table.csv", "CSV (*.csv)")
         if path:
             frame.to_csv(path, index=False)
 
@@ -518,7 +519,7 @@ class ProteomicsQCPage(QWidget):
         source = self.outputs["workbook"] if self.outputs else None
         if not source:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export workbook", "Proteomics_QC.xlsx", "Excel (*.xlsx)")
+        path, _ = remembered_save(self,"table_export", "Export workbook", "Proteomics_QC.xlsx", "Excel (*.xlsx)")
         if path:
             shutil.copy2(source, path)
 
@@ -526,7 +527,7 @@ class ProteomicsQCPage(QWidget):
         source = self._selected_graph
         if not source:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export graph", source.name,
+        path, _ = remembered_save(self,"graph_export", "Export graph", source.name,
             "PNG (*.png);;PDF (*.pdf)")
         if path:
             chosen = Path(path)

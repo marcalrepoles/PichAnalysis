@@ -1,5 +1,6 @@
 """Experiment Comparison setup, frozen results, exports and history."""
 from __future__ import annotations
+from .dialog_folders import remembered_save, remembered_directory, remembered_file
 
 import shutil
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import pandas as pd
 from PySide6.QtCore import Qt, QSortFilterProxyModel, Signal
 from PySide6.QtGui import QPixmap, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTabWidget, QTableView,
     QTextEdit, QVBoxLayout, QWidget)
 
@@ -16,6 +17,7 @@ from ..core.differential_analysis import list_runs as list_differential_runs
 from ..core.presence_analysis import list_presence_runs
 from ..core.importer import read_table, xlsx_sheets
 from .analysis_layout import scrollable_configuration
+from .figure_preview import FigurePreview
 
 
 class FilterProxy(QSortFilterProxyModel):
@@ -82,7 +84,7 @@ class ResultTable(QWidget):
             if record else "")
 
     def _export(self, extension: str):
-        path, _ = QFileDialog.getSaveFileName(self, f"Export {self.name}",
+        path, _ = remembered_save(self,"table_export", f"Export {self.name}",
             f"{self.name.replace(' ', '_').lower()}.{extension}",
             "CSV (*.csv)" if extension == "csv" else "Excel workbook (*.xlsx)")
         if not path:
@@ -181,7 +183,7 @@ class SourceBox(QWidget):
         self.set_source_project(self.active_project)
 
     def _other_project(self):
-        path = QFileDialog.getExistingDirectory(self, "Select PichAnalysis source project")
+        path = remembered_directory(self,"project_open", "Select PichAnalysis source project")
         if path:
             from ..core.project import open_project
             try:
@@ -190,7 +192,7 @@ class SourceBox(QWidget):
                 QMessageBox.warning(self, "Source project unavailable", str(error))
 
     def _browse(self):
-        path, _ = QFileDialog.getOpenFileName(self, f"Select dataset {self.side}", "",
+        path, _ = remembered_file(self,"dataset_import", f"Select dataset {self.side}", "",
             "Tables (*.csv *.tsv *.xlsx)")
         if path:
             self.set_source_project(None)
@@ -416,7 +418,7 @@ class ExperimentComparisonPage(QWidget):
             view = ResultTable(f"Detection {a} / {b}")
             self.views[key] = view
             self.tabs.addTab(view, f"Det {a[:3]} / {b[:3]}")
-        self.graph = QLabel("No graph available.")
+        self.graph = FigurePreview("No graph available.")
         self.graph_choice = QComboBox()
         graph_page = QWidget()
         graph_layout = QVBoxLayout(graph_page)
@@ -567,7 +569,7 @@ class ExperimentComparisonPage(QWidget):
         if not self.project:
             return
         default = str(Path(self.project.root) / "mapping/tables/protein_catalog.csv")
-        path, _ = QFileDialog.getOpenFileName(self, "Select persisted Mapping catalog",
+        path, _ = remembered_file(self,"auxiliary_import", "Select persisted Mapping catalog",
             default, "CSV (*.csv)")
         if path:
             self.mapping_path = Path(path)
@@ -617,6 +619,9 @@ class ExperimentComparisonPage(QWidget):
     def _compare(self):
         if not self.project:
             return
+        self.status.setText("Comparing the selected datasets…")
+        self.status.repaint()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             spec = comparison.ComparisonSpec(self.source_a.spec(), self.source_b.spec(),
                 self.comparison_type.currentData(), str(self.mapping_path) if self.mapping_path else None,
@@ -633,6 +638,8 @@ class ExperimentComparisonPage(QWidget):
         except Exception as error:
             self.status.setText(str(error))
             QMessageBox.warning(self, "Comparison unavailable", str(error))
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _display(self, loaded):
         self.loaded = loaded
@@ -698,7 +705,7 @@ class ExperimentComparisonPage(QWidget):
         source = self.graph_choice.currentData()
         if not source:
             return
-        target, _ = QFileDialog.getSaveFileName(self, "Export figure", Path(source).name,
+        target, _ = remembered_save(self,"graph_export", "Export figure", Path(source).name,
             "PNG image (*.png)")
         if target:
             shutil.copy2(source, target)
@@ -715,7 +722,7 @@ class ExperimentComparisonPage(QWidget):
         source = self.loaded["run_root"] / "tables" / f"{key}.csv"
         if not source.is_file():
             return
-        target, _ = QFileDialog.getSaveFileName(self, "Export figure data", source.name,
+        target, _ = remembered_save(self,"table_export", "Export figure data", source.name,
             "CSV table (*.csv)")
         if target:
             shutil.copy2(source, target)
@@ -764,7 +771,7 @@ class ExperimentComparisonPage(QWidget):
         if not self.loaded:
             return
         source = self.loaded["run_root"] / "experiment_comparison.xlsx"
-        target, _ = QFileDialog.getSaveFileName(self, "Export consolidated workbook",
+        target, _ = remembered_save(self,"table_export", "Export consolidated workbook",
             source.name, "Excel workbook (*.xlsx)")
         if target:
             shutil.copy2(source, target)

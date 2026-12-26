@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from ..core.go_analysis import GOOutputs, available_sets, go_readiness, list_go_runs
+from ..core.go_analysis import GOOutputs, available_sets, go_readiness, list_go_runs, read_go_outputs
 from .analysis_layout import collapse_form, scrollable_configuration
 from .figure_preview import FigurePreview
 from ..core.project import Project
@@ -56,6 +56,7 @@ class GOPage(QWidget):
         self.graph_picker=QComboBox(); self.graph=FigurePreview("No graph available."); self.export_graph=QPushButton("Export graph")
         graphs=QWidget(); gl=QVBoxLayout(graphs); gl.addWidget(self.graph_picker); gl.addWidget(self.graph,1); gl.addWidget(self.export_graph)
         self.history=QComboBox(); history=QWidget(); hl=QVBoxLayout(history); hl.addWidget(QLabel("Runs preserved on disk")); hl.addWidget(self.history); hl.addStretch()
+        self.history.activated.connect(self.load_history)
         tabs=QTabWidget(); tabs.addTab(scrollable_configuration(config, self.run_button),"Configuration"); tabs.addTab(results,"Results"); tabs.addTab(graphs,"Graphs"); tabs.addTab(history,"History")
         layout=QVBoxLayout(self); layout.addWidget(tabs)
         self.run_button.clicked.connect(self._emit_run); self.table_picker.currentIndexChanged.connect(self._load_table); self.table.currentCellChanged.connect(self._show_detail); self.graph_picker.currentIndexChanged.connect(self._show_graph)
@@ -88,6 +89,14 @@ class GOPage(QWidget):
         self.graph_picker.clear()
         for path in outputs.graphs:self.graph_picker.addItem(path.stem,str(path))
         self.history.clear(); self.history.addItems(list_go_runs(self.project))
+        self.history.setCurrentIndex(self.history.findText(str(m.get("run_id",""))))
+
+    def load_history(self, index):
+        if self.project and index >= 0:
+            try:
+                self.show_outputs(read_go_outputs(self.project,self.history.itemText(index)))
+            except (RuntimeError,ValueError) as error:
+                self.summary.setText(f"Could not load frozen GO run: {error}")
 
     def _load_table(self)->None:
         path=self.table_picker.currentData()

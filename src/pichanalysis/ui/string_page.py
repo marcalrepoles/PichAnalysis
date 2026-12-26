@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .dialog_folders import remembered_save, remembered_directory
 
 import json
 import shutil
@@ -267,22 +268,22 @@ class StringPage(QWidget):
     def _export_current(self):
         table=self._current_table();frame=self._frames.get(table)
         if frame is None:return QMessageBox.information(self,"Export table","The current panel does not contain an exportable table.")
-        path,_=QFileDialog.getSaveFileName(self,"Export current table","string_table.csv","CSV (*.csv)")
+        path,_=remembered_save(self,"table_export","Export current table","string_table.csv","CSV (*.csv)")
         if path:frame.to_csv(path,index=False)
     def _export_workbook(self):
         if not self.outputs:return
-        path,_=QFileDialog.getSaveFileName(self,"Export workbook","STRING_analysis.xlsx","Excel workbook (*.xlsx)")
+        path,_=remembered_save(self,"table_export","Export workbook","STRING_analysis.xlsx","Excel workbook (*.xlsx)")
         if path:shutil.copy2(self.outputs["workbook"],path)
     def _export_graph(self):
         data=self.graph_choice.currentData()
         if not data:return
-        path,selected=QFileDialog.getSaveFileName(self,"Export graph","string_plot.png","PNG (*.png);;PDF (*.pdf)")
+        path,selected=remembered_save(self,"graph_export","Export graph","string_plot.png","PNG (*.png);;PDF (*.pdf)")
         if path:
             source=data.get("pdf" if "PDF" in selected or Path(path).suffix.lower()==".pdf" else "png")
             if source:shutil.copy2(source,path)
     def _export_network_data(self):
         if not self.outputs:return
-        folder=QFileDialog.getExistingDirectory(self,"Export full network data")
+        folder=remembered_directory(self,"table_export","Export full network data")
         if folder:
             run=self.outputs["run_root"]
             shutil.copy2(run/"networks/expanded_nodes.csv",Path(folder)/"string_nodes.csv")

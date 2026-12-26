@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .dialog_folders import remembered_save
 from .analysis_layout import show_run_status
 from .scientific_table import scientific_item, size_scientific_headers
 
@@ -15,6 +16,7 @@ from ..core.database_manager import DatabaseManager
 from .protein_selection import ProteinSelection
 from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
 from .figure_preview import FigurePreview
+from .mitocarta_genes import MitoCartaGenes
 from ..core.mitocarta_analysis import (MissingMitoCartaOutputError,MitoCartaOutputs,MitoCartaParameters,MitoCartaTargetOutsideBackgroundError,export_mitocarta_artifact,list_mitocarta_runs,mitocarta_compartment_genes,mitocarta_gene_pathways,mitocarta_gene_subcompartments,mitocarta_pathway_genes,mitocarta_readiness,mitocarta_target_genes,read_mitocarta_outputs,run_mitocarta_analysis)
 from ..core.project import Project
 from ..core.r_runtime import RRuntime
@@ -30,6 +32,7 @@ class MitoCartaAnalysisWorker(QThread):
 
 
 class MitoCartaPage(QWidget):
+    protein_requested = Signal(dict, object)
     run_requested=Signal(dict);open_database_requested=Signal()
     def __init__(self,manager:DatabaseManager):
         super().__init__();self.manager=manager;self.project=None;self.outputs=None;self._current_frames={}
@@ -46,7 +49,15 @@ class MitoCartaPage(QWidget):
         self.sub_enrichment=QTableWidget();self.sub_filter=QComboBox();self.sub_filter.addItem("All tested","all");self.sub_filter.addItem("Significant only","significant");self.no_sub_significant=QLabel("No sub-compartments met the selected FDR threshold.");sub_enrichment_page=self._page(self.sub_filter,self.no_sub_significant,self.sub_enrichment)
         self.path_frequency=QTableWidget();self.path_choice=QComboBox();self.path_genes=QTableWidget();path_frequency_page=self._page(self.path_frequency,QLabel("Select MitoPathway"),self.path_choice,self.path_genes)
         self.path_enrichment=QTableWidget();self.path_filter=QComboBox();self.path_filter.addItem("All tested","all");self.path_filter.addItem("Significant only","significant");self.no_path_significant=QLabel("No MitoPathways met the selected FDR threshold.");self.path_excluded=QTableWidget();path_tabs=QTabWidget();path_tabs.addTab(self.path_enrichment,"Tested");path_tabs.addTab(self.path_excluded,"Excluded by minimum overlap");path_enrichment_page=self._page(self.path_filter,self.no_path_significant,path_tabs)
-        self.gene_choice=QComboBox();self.gene_compartments=QTableWidget();self.gene_pathways=QTableWidget();gene_tabs=QTabWidget();gene_tabs.addTab(self.gene_compartments,"Sub-compartments");gene_tabs.addTab(self.gene_pathways,"MitoPathways");genes_page=self._page(QLabel("Select a MitoCarta gene from the target"),self.gene_choice,gene_tabs)
+        self.gene_choice=QComboBox();self.gene_compartments=QTableWidget();self.gene_pathways=QTableWidget();gene_tabs=QTabWidget();gene_tabs.addTab(self.gene_compartments,"Sub-compartments");gene_tabs.addTab(self.gene_pathways,"MitoPathways")
+        self.gene_view=MitoCartaGenes()
+        genes_page=self._page(self.gene_view,gene_tabs)
+        self.gene_choice.setParent(genes_page)
+        self.gene_choice.hide()
+        self.gene_view.selected.connect(lambda key:self.gene_choice.setCurrentIndex(self.gene_choice.findData(key)))
+        self.gene_view.compartment_selected.connect(lambda value:self.sub_choice.setCurrentIndex(self.sub_choice.findData(value)))
+        self.sub_choice.currentIndexChanged.connect(self._sync_gene_compartment)
+        self.gene_view.protein_requested.connect(lambda row:self.protein_requested.emit(row,self.outputs.metadata) if self.outputs else None)
         self.mapping=QTableWidget();self.unmapped=QTableWidget();self.ambiguous=QTableWidget()
         self.graph_choice=QComboBox();self.graph_preview=FigurePreview("No plots are available for this run.");self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter);graphs_page=self._page(self.graph_choice,self.graph_preview)
         self.history=QComboBox();self.history_status=QLabel();history_page=self._page(QLabel("Previous MitoCarta runs"),self.history,self.history_status)
@@ -74,7 +85,10 @@ class MitoCartaPage(QWidget):
     def _toggle_advanced(self,expanded):
         for child in self.advanced.findChildren(QWidget):child.setVisible(expanded)
     def set_project(self,project):
-        self.project=project;self.outputs=None;self._populate_sets();self._populate_manual();self.refresh_readiness();self._refresh_history()
+        self.project=project
+        self.gene_view.project=project
+        self._clear_results()
+        self._populate_sets();self._populate_manual();self.refresh_readiness();self._refresh_history()
         if project and (project.root/"analyses/MitoCarta/latest_metadata.json").is_file():
             try:self.show_outputs(read_mitocarta_outputs(project))
             except MissingMitoCartaOutputError as error:self.history_status.setText(f"Latest MitoCarta run is incomplete: {error}")
@@ -112,6 +126,7 @@ class MitoCartaPage(QWidget):
             for column,value in enumerate(values):table.setItem(row,column,scientific_item(value,frame.columns[column]))
     def _clear_results(self):
         self.outputs=None;self._current_frames.clear()
+        self.gene_view.set_outputs(None)
         for table in (self.summary,self.membership,self.overall,self.sub_frequency,self.sub_enrichment,self.sub_genes,self.path_frequency,self.path_enrichment,self.path_excluded,self.path_genes,self.gene_compartments,self.gene_pathways,self.mapping,self.unmapped,self.ambiguous):self._fill(table,pd.DataFrame())
         self.gene_choice.clear();self.sub_choice.clear();self.path_choice.clear();self.graph_choice.clear();self.graph_preview.setText("No plots are available for this run.")
     def show_outputs(self,outputs):
@@ -121,7 +136,17 @@ class MitoCartaPage(QWidget):
         self.no_path_significant.setText(note if isinstance(note,str) and note else "No MitoPathways met the selected FDR threshold.")
         target_genes=mitocarta_target_genes(outputs);self.gene_choice.blockSignals(True);self.gene_choice.clear()
         for row in target_genes.itertuples(index=False):self.gene_choice.addItem(f"{row.gene_symbol} — {row.canonical_gene_key}",str(row.canonical_gene_key))
-        self.gene_choice.blockSignals(False);self.sub_choice.clear();[self.sub_choice.addItem(str(value),str(value)) for value in outputs.subcompartment_frequency.get("Subcompartment",pd.Series(dtype=str))];self.path_choice.clear();[self.path_choice.addItem(str(value),str(value)) for value in outputs.pathway_frequency.get("MitoPathway",pd.Series(dtype=str))]
+        self.gene_choice.blockSignals(False)
+        self.sub_choice.blockSignals(True)
+        self.sub_choice.clear()
+        for value in outputs.subcompartment_frequency.get("Subcompartment",pd.Series(dtype=str)):
+            self.sub_choice.addItem(str(value),str(value))
+        self.gene_view.set_outputs(outputs)
+        compartment=self.sub_choice.findData(self.gene_view.compartment.currentData())
+        if compartment>=0:
+            self.sub_choice.setCurrentIndex(compartment)
+        self.sub_choice.blockSignals(False)
+        self.path_choice.clear();[self.path_choice.addItem(str(value),str(value)) for value in outputs.pathway_frequency.get("MitoPathway",pd.Series(dtype=str))]
         self.graph_choice.blockSignals(True);self.graph_choice.clear();pngs={path.stem:path for path in outputs.graphs if path.suffix.lower()==".png"};pdfs={path.stem:path for path in outputs.graphs if path.suffix.lower()==".pdf"}
         for stem,path in sorted(pngs.items()):self.graph_choice.addItem(stem.replace("_"," ").title(),{"png":path,"pdf":pdfs.get(stem)})
         self.graph_choice.blockSignals(False);self._show_gene_navigation();self._show_compartment_genes();self._show_pathway_genes();self._show_graph();show_run_status(self.history_status,"MitoCarta",outputs.run_root,outputs.metadata);[button.setEnabled(True) for button in (self.export_table,self.export_workbook,self.open_folder)];self.export_graph.setEnabled(self.graph_choice.count()>0);self._refresh_history(outputs.metadata.get("run_id"))
@@ -133,6 +158,10 @@ class MitoCartaPage(QWidget):
     def _show_gene_navigation(self):
         key=self.gene_choice.currentData();self._fill(self.gene_compartments,mitocarta_gene_subcompartments(self.outputs,key) if self.outputs and key else pd.DataFrame());self._fill(self.gene_pathways,mitocarta_gene_pathways(self.outputs,key) if self.outputs and key else pd.DataFrame())
     def _show_compartment_genes(self):self._fill(self.sub_genes,mitocarta_compartment_genes(self.outputs,self.sub_choice.currentData()) if self.outputs and self.sub_choice.currentData() else pd.DataFrame())
+    def _sync_gene_compartment(self):
+        index=self.gene_view.compartment.findData(self.sub_choice.currentData())
+        if index>=0 and self.gene_view.compartment.currentIndex()!=index:
+            self.gene_view.compartment.setCurrentIndex(index)
     def _select_category(self,table,row,key,choice,page):
         for column in range(table.columnCount()):
             header=table.horizontalHeaderItem(column)
@@ -165,16 +194,16 @@ class MitoCartaPage(QWidget):
     def _export_current_table(self):
         widget=self.tabs.currentWidget();table=widget if isinstance(widget,QTableWidget) else {2:self.membership,3:self.overall,4:self.sub_frequency,5:self.sub_enrichment,6:self.path_frequency,7:self.path_enrichment}.get(self.tabs.currentIndex());frame=self._current_frames.get(table) if table else None
         if frame is None:return QMessageBox.information(self,"Export table","The current panel does not contain an exportable table.")
-        filename,_=QFileDialog.getSaveFileName(self,"Export current table","mitocarta_table.csv","CSV (*.csv)")
+        filename,_=remembered_save(self,"table_export","Export current table","mitocarta_table.csv","CSV (*.csv)")
         if filename:frame.to_csv(filename,index=False)
     def _export_workbook(self):
         if not self.outputs:return
-        filename,_=QFileDialog.getSaveFileName(self,"Export workbook","MitoCarta_analysis.xlsx","Excel workbook (*.xlsx)")
+        filename,_=remembered_save(self,"table_export","Export workbook","MitoCarta_analysis.xlsx","Excel workbook (*.xlsx)")
         if filename:export_mitocarta_artifact(self.outputs.workbook,Path(filename))
     def _export_graph(self):
         data=self.graph_choice.currentData()
         if not data:return
-        filename,selected=QFileDialog.getSaveFileName(self,"Export graph","mitocarta_plot.png","PNG (*.png);;PDF (*.pdf)")
+        filename,selected=remembered_save(self,"graph_export","Export graph","mitocarta_plot.png","PNG (*.png);;PDF (*.pdf)")
         if filename:
             suffix=".pdf" if "PDF" in selected or Path(filename).suffix.lower()==".pdf" else ".png";source=data.get(suffix[1:]);destination=Path(filename) if Path(filename).suffix else Path(filename).with_suffix(suffix)
             if source:export_mitocarta_artifact(source,destination)

@@ -1,5 +1,7 @@
 """Project-scoped, local-only multi-source Pathway Explorer."""
 from __future__ import annotations
+from .dialog_folders import remembered_save
+from .scientific_table import scientific_item, size_scientific_headers
 from pathlib import Path
 
 import pandas as pd
@@ -9,21 +11,26 @@ from PySide6.QtGui import QColor, QBrush, QPen, QPixmap, QPainterPath, QPolygonF
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QGraphicsItem,
     QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsPathItem, QGraphicsSimpleTextItem, QGraphicsScene, QGraphicsView, QHBoxLayout,
-    QAbstractItemView, QCheckBox, QFileDialog, QLabel, QLineEdit, QPushButton, QSlider, QSplitter, QTabWidget, QTableWidget,
+    QAbstractItemView, QCheckBox, QFileDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QSplitter, QTabWidget, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.pathway_explorer import (KEGGPathwayRepository, ReactomePathwayRepository, PathwayModel, PathwayRef,
     load_navigation_state, save_navigation_state)
 from ..core.pathway_overlays import LAYER_TYPES, OverlaySource, build_layer, discover_frozen_tables, load_frozen_table, suggested_fields
+from ..core.pathway_resources import acquire_pathway_resources
 
 
 class PathwayLoadWorker(QThread):
     loaded = Signal(object, str)
     failed = Signal(str, str)
-    def __init__(self, repository, pathway_id, token, parent=None):
+    def __init__(self, repository, pathway_id, token, parent=None, *, acquire=None):
         super().__init__(parent); self.repository=repository; self.pathway_id=pathway_id; self.token=token
+        self.acquire=acquire
     def run(self):
-        try:self.loaded.emit(self.repository.load(self.pathway_id),self.token)
+        try:
+            if self.acquire:
+                acquire_pathway_resources(self.repository,self.acquire)
+            self.loaded.emit(self.repository.load(self.pathway_id),self.token)
         except Exception as error:self.failed.emit(str(error),self.token)
 
 
@@ -146,7 +153,7 @@ class PathwayCard(QWidget):
         else:self.view.apply_layers(self.layers,self.opacity.value()/100,self.overlay_enabled.isChecked())
     def _export_overlay(self):
         vector=";;SVG vector image (*.svg)" if not self.model.image_path or self.model.provenance.get("interactive_resources") else ""
-        path,_=QFileDialog.getSaveFileName(self,"Export pathway overlay","","PNG image (*.png);;PDF document (*.pdf)"+vector)
+        path,_=remembered_save(self,"graph_export","Export pathway overlay","","PNG image (*.png);;PDF document (*.pdf)"+vector)
         if path:
             self.view.export_graphic(path)
             if self.comparison_view.isVisible():self.comparison_view.export_graphic(str(Path(path).with_name(Path(path).stem+"_B"+Path(path).suffix)))
@@ -205,7 +212,22 @@ class PathwayExplorerPage(QWidget):
         layout.addLayout(bar);overlay=QHBoxLayout();self.layer_type=QComboBox();self.layer_type.addItems(LAYER_TYPES);self.overlay_table=QComboBox();self.overlay_apply=QPushButton("Apply frozen overlay");self.overlay_clear=QPushButton("Clear overlays");self.overlay_context=QLabel("Select a frozen result table.");self.overlay_context.setWordWrap(True)
         for widget in (QLabel("Overlay"),self.layer_type,self.overlay_table,self.overlay_apply,self.overlay_clear,self.overlay_context):overlay.addWidget(widget)
         layout.addLayout(overlay);self.status=QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
-        self.results=QTableWidget();layout.addWidget(self.results,2);self.cards=QTabWidget();self.cards.setTabsClosable(True);layout.addWidget(self.cards,5)
+        self.results=QTableWidget()
+        self.cards=QTabWidget();self.cards.setTabsClosable(True)
+        splitter=QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.results);splitter.addWidget(self.cards)
+        splitter.setStretchFactor(0,1);splitter.setStretchFactor(1,4)
+        layout.addWidget(splitter,1)
+        tools=QHBoxLayout()
+        acquire=QPushButton("Acquire missing resources for this pathway…")
+        acquire.clicked.connect(self._acquire_selected)
+        expand=QPushButton("Expand diagram area")
+        expand.setCheckable(True)
+        expand.toggled.connect(lambda checked:self.results.setVisible(not checked))
+        tools.addWidget(acquire)
+        tools.addWidget(expand)
+        tools.addStretch()
+        layout.addLayout(tools)
         self.search_button.clicked.connect(self.search);self.query.returnPressed.connect(self.search);self.open_button.clicked.connect(self._open_selected);self.results.cellDoubleClicked.connect(lambda *_:self._open_selected());self.cards.tabCloseRequested.connect(self._close_tab);self.cards.currentChanged.connect(lambda *_:self._persist());self.back.clicked.connect(lambda:self._move(-1));self.forward.clicked.connect(lambda:self._move(1));self.layer_type.currentTextChanged.connect(self._refresh_overlay_tables);self.overlay_apply.clicked.connect(self._apply_selected_overlay);self.overlay_clear.clicked.connect(self._clear_overlays);self._update_navigation()
     def set_project(self,project):
         self._restoring=True;self.project=project;self.repositories={"KEGG":KEGGPathwayRepository(self.manager)}
@@ -213,7 +235,7 @@ class PathwayExplorerPage(QWidget):
         self.repository=self.repositories["KEGG"];self._cards.clear();self._refs.clear();self.cards.clear();self.results.clear();self.organism.clear();self.organism.addItem("All organisms","")
         catalogs=[repository.catalog() for repository in self.repositories.values()];catalog=pd.concat([item for item in catalogs if not item.empty],ignore_index=True,sort=False) if any(not item.empty for item in catalogs) else pd.DataFrame()
         for value in sorted(catalog.organism_code.unique()) if not catalog.empty else []:self.organism.addItem(value,value)
-        self.status.setText(self.repository.state);state=load_navigation_state(project);self._requested_key=str(state.get("selected_key",""));self._history=[PathwayRef(**item) for item in state.get("history",[])];self._history_index=min(int(state.get("history_index",len(self._history)-1)),len(self._history)-1)
+        self.status.setText(self.repository.state);state=load_navigation_state(project) if project else {};self._requested_key=str(state.get("selected_key",""));self._history=[PathwayRef(**item) for item in state.get("history",[])];self._history_index=min(int(state.get("history_index",len(self._history)-1)),len(self._history)-1)
         for item in state.get("open_tabs",[]):self.open_reference(PathwayRef(**item),record_history=False)
         self._restoring=False;self.search();self._refresh_overlay_tables();self._update_navigation()
     def _refresh_overlay_tables(self):
@@ -233,18 +255,20 @@ class PathwayExplorerPage(QWidget):
     def search(self):
         if not self.repositories:return
         selected=self.source.currentData();repositories=([self.repositories[selected]] if selected in self.repositories else []) if selected else list(self.repositories.values());frames=[repository.search(self.query.text(),organism=self.organism.currentData() or "",category=self.category.text(),exact=bool(self.exact.currentData())) for repository in repositories];frame=pd.concat([item for item in frames if not item.empty],ignore_index=True,sort=False) if any(not item.empty for item in frames) else pd.DataFrame()
-        columns=("pathway_id","name","organism_code","category","source","version","snapshot_id","has_structure","has_diagram","map_scope","inference_status");self.results.setColumnCount(len(columns));self.results.setHorizontalHeaderLabels(columns);self.results.setRowCount(len(frame))
+        columns=("pathway_id","name","organism_code","category","source","version","snapshot_id","has_structure","has_diagram","map_scope","inference_status","tax_id");self.results.setColumnCount(len(columns));self.results.setHorizontalHeaderLabels(columns);self.results.setRowCount(len(frame))
         for row,record in enumerate(frame.to_dict("records")):
-            for column,name in enumerate(columns):self.results.setItem(row,column,QTableWidgetItem(str(record.get(name,""))))
+            for column,name in enumerate(columns):self.results.setItem(row,column,scientific_item(record.get(name,""),name))
+        size_scientific_headers(self.results)
+        self.results.setColumnHidden(columns.index("tax_id"),True)
         states=" | ".join(f"{name}: {repository.state}" for name,repository in self.repositories.items());self.status.setText(f"{len(frame)} pathway(s). {states} No online query was performed.")
     def _open_selected(self):
-        if self.results.currentRow()<0:return
+        if self.results.currentRow()<0 or not self.project:return
         headers={self.results.horizontalHeaderItem(column).text():column for column in range(self.results.columnCount())};value=lambda name:self.results.item(self.results.currentRow(),headers[name]).text();self.open_reference(PathwayRef(value("source"),value("pathway_id"),value("organism_code"),value("tax_id"),value("snapshot_id"),str(self.project.root)))
     def open_pathway(self,source,pathway_id,organism="",snapshot="",project_context="",experimental_context=None):
         normalized="Reactome" if source.casefold()=="reactome" else "KEGG" if source.casefold()=="kegg" else ""
         if not normalized:raise ValueError(f"Unsupported pathway source: {source}.")
         repository=(ReactomePathwayRepository(self.manager,snapshot or None) if normalized=="Reactome" else KEGGPathwayRepository(self.manager,snapshot or None));catalog=repository.catalog();rows=catalog[catalog.pathway_id.eq(pathway_id)]
-        if rows.empty:raise LookupError(f"KEGG pathway {pathway_id} is unavailable in the requested snapshot.")
+        if rows.empty:raise LookupError(f"{normalized} pathway {pathway_id} is unavailable in the requested snapshot.")
         row=rows.iloc[0]
         if organism and organism!=str(row.organism_code):raise ValueError(f"Pathway {pathway_id} belongs to organism scope {row.organism_code}, not {organism}.")
         self.open_reference(PathwayRef(normalized,pathway_id,organism or str(row.organism_code),str(row.tax_id),repository.snapshot.name,project_context,experimental_context or {}))
@@ -265,6 +289,8 @@ class PathwayExplorerPage(QWidget):
         if old is None:return
         index=self.cards.indexOf(old)
         if index<0:return
+        if token in self._refs:
+            model.reference=self._refs[token]
         card=PathwayCard(model,self.open_reference,self._open_protein);self.cards.removeTab(index);old.deleteLater();self.cards.insertTab(index,card,model.reference.pathway_id);self._cards[token]=card
         settings=self.project.config.get("pathway_overlay_settings",{}).get(token,{}) if self.project else {}
         restored=[]
@@ -273,8 +299,38 @@ class PathwayExplorerPage(QWidget):
                 source=OverlaySource(**value);restored.append(build_layer(model,load_frozen_table(Path(source.project)/source.table,Path(source.project)),source))
             except (OSError,ValueError,TypeError):continue
         card.opacity.setValue(int(settings.get("opacity",65)));card.mode.setCurrentIndex(int(settings.get("mode",0)));card.set_layers(restored)
+        card.overlay_enabled.setChecked(bool(settings.get("overlay_enabled",True)))
+        card.opacity.sliderReleased.connect(self._persist)
+        card.mode.currentIndexChanged.connect(self._persist)
+        card.overlay_enabled.toggled.connect(self._persist)
         if token==self._requested_key:self.cards.setCurrentIndex(index)
         self._persist()
+    def _acquire_selected(self):
+        card=self.cards.currentWidget()
+        key=next((key for key,widget in self._cards.items() if widget is card),None)
+        if not key or key in self._workers:
+            self.status.setText("Open a pathway and wait for its current operation to finish.")
+            return
+        reference=self._refs[key]
+        if reference.source.casefold()=="kegg":
+            terms="Confirm that you are an academic user acquiring these resources for academic use. KEGG REST terms apply. Resources can only be attached when the recorded release agrees."
+            repository=KEGGPathwayRepository(self.manager,reference.snapshot_id)
+        else:
+            terms="Reactome data are CC0; diagrams are CC BY 4.0. Only the recorded release will be requested."
+            repository=ReactomePathwayRepository(self.manager,reference.snapshot_id)
+        question=f"Acquire missing resources for {reference.pathway_id}?\n\n{terms}"
+        if QMessageBox.question(self,"Acquire pathway resources",question)!=QMessageBox.StandardButton.Yes:
+            return
+        self._persist()
+        self.status.setText(f"Checking and acquiring resources for {reference.pathway_id}…")
+        worker=PathwayLoadWorker(repository,reference.pathway_id,key,QApplication.instance(),acquire=reference)
+        self._workers[key]=worker
+        worker.loaded.connect(self._loaded)
+        worker.loaded.connect(lambda *_:self.status.setText("Pathway resources checked. See the diagram and provenance for availability."))
+        worker.failed.connect(self._failed)
+        worker.finished.connect(lambda:self._workers.pop(key,None))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
     def _failed(self,message,token):
         widget=self._cards.get(token)
         if isinstance(widget,QLabel):widget.setText(message)
@@ -308,6 +364,6 @@ class PathwayExplorerPage(QWidget):
             current=self.cards.currentWidget();selected=next((key for key,value in self._cards.items() if value is current),"");save_navigation_state(self.project,self._refs.values(),selected,self._history,self._history_index)
             settings=self.project.config.setdefault("pathway_overlay_settings",{})
             for key,card in self._cards.items():
-                if isinstance(card,PathwayCard):settings[key]={"opacity":card.opacity.value(),"mode":card.mode.currentIndex(),"sources":[layer.context.get("source",{}) for layer in card.layers]}
+                if isinstance(card,PathwayCard):settings[key]={"opacity":card.opacity.value(),"mode":card.mode.currentIndex(),"overlay_enabled":card.overlay_enabled.isChecked(),"sources":[layer.context.get("source",{}) for layer in card.layers]}
             self.project.save()
     def is_running(self):return any(worker.isRunning() for worker in self._workers.values())

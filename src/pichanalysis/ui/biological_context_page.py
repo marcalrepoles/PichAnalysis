@@ -1,5 +1,6 @@
 """On-demand biological exploration of one frozen source result."""
 from __future__ import annotations
+from .dialog_folders import remembered_save
 
 import shutil
 from pathlib import Path
@@ -305,7 +306,8 @@ class BiologicalContextPage(QWidget):
         self._update_actions()
 
     def _save_path(self, title, default, pattern):
-        value, _ = QFileDialog.getSaveFileName(self, title, default, pattern)
+        purpose="graph_export" if Path(default).suffix.lower() in {".png",".pdf",".svg"} else "table_export"
+        value, _ = remembered_save(self, purpose, title, default, pattern)
         return Path(value) if value else None
 
     def export_table(self):

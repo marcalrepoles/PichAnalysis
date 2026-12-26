@@ -138,6 +138,9 @@ def _genes_field(value)->set[str]:
 
 def mitocarta_target_genes(outputs:MitoCartaOutputs)->pd.DataFrame:
     path=outputs.run_root/"raw"/"target_genes.csv"
+    run_id=outputs.metadata.get("run_id")
+    if not path.is_file() and isinstance(run_id,str) and run_id not in {"",".",".."} and all(c not in run_id for c in "/\\:"):
+        path=outputs.run_root/"raw"/run_id/"target_genes.csv"
     if not path.is_file():return outputs.membership.iloc[0:0].copy()
     keys=set(pd.read_csv(path).get("canonical_gene_key",pd.Series(dtype=str)).astype(str))
     return outputs.membership[outputs.membership.canonical_gene_key.astype(str).isin(keys)&outputs.membership.is_mitocarta.astype(str).str.lower().isin({"true","1","t"})].copy()

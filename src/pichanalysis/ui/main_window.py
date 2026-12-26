@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .dialog_folders import remembered_directory
 
 import logging
 import os
@@ -140,7 +141,7 @@ class MainWindow(QMainWindow):
         go = self.analyses_page.go_page
         go.run_requested.connect(self._run_go)
         go.export_table_requested.connect(self._export_go_path)
-        go.export_workbook_requested.connect(lambda:self._export_go_path(str(self.project.root/"analyses"/"GO"/"GO_analysis.xlsx") if self.project else ""))
+        go.export_workbook_requested.connect(self._export_go_workbook)
         go.export_graph_requested.connect(self._export_go_path)
         go.open_folder_requested.connect(self._open_go)
         kegg=self.analyses_page.kegg_page
@@ -236,7 +237,8 @@ class MainWindow(QMainWindow):
                 self.analyses_page.proteomics_qc_page.is_running() or
                 self.analyses_page.differential_analysis_page.is_running() or self.protein_explorer_page.is_running() or
                 self.pathway_explorer_page.is_running() or self.interaction_network_page.is_running() or
-                self.database_manager_page.is_running() or self.report_page.is_running())
+                self.database_manager_page.is_running() or self.report_page.is_running() or
+                self.scientific_results_page.is_running())
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._operation_in_progress():
@@ -301,6 +303,7 @@ class MainWindow(QMainWindow):
                     page.show_outputs(reader(project))
                 except RuntimeError:
                     self.logger.exception("Could not restore %s results",folder)
+        self.analyses_page.restore_frozen_selection()
 
     def _restore_data(self) -> None:
         if not self.project:
@@ -398,13 +401,13 @@ class MainWindow(QMainWindow):
             except (ProjectError,OSError) as error:self._configure_log();QMessageBox.warning(self,"Could not rename project",str(error))
     def _copy_project(self):
         if not self.project:return
-        parent=QFileDialog.getExistingDirectory(self,"Choose destination parent folder");name,ok=QInputDialog.getText(self,"Copy project","Copied project name:",text=self.project.name+" Copy")
+        parent=remembered_directory(self,"project_copy","Choose destination parent folder");name,ok=QInputDialog.getText(self,"Copy project","Copied project name:",text=self.project.name+" Copy")
         if parent and ok and name.strip():
             try:self._activate_project(copy_project(self.project,Path(parent),name.strip()),"Project copied and opened")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Could not copy project",str(error))
     def _move_project(self):
         if not self.project:return
-        parent=QFileDialog.getExistingDirectory(self,"Choose new project parent folder")
+        parent=remembered_directory(self,"project_move","Choose new project parent folder")
         if parent:
             for handler in tuple(self.logger.handlers):handler.close();self.logger.removeHandler(handler)
             try:self._activate_project(move_project(self.project,Path(parent)),"Project moved")
@@ -416,7 +419,7 @@ class MainWindow(QMainWindow):
             try:create_backup(self.project,Path(filename));QMessageBox.information(self,"Backup complete",f"Validated backup created at {filename}. Shared databases, dependencies, cache and preferences were not duplicated.")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Backup failed",str(error))
     def _restore_project_backup(self):
-        filename,_=remembered_file(self,"backup_restore","Restore portable project backup","","PichAnalysis backup (*.pichbackup)");parent=QFileDialog.getExistingDirectory(self,"Choose restore parent folder") if filename else ""
+        filename,_=remembered_file(self,"backup_restore","Restore portable project backup","","PichAnalysis backup (*.pichbackup)");parent=remembered_directory(self,"backup_destination","Choose restore parent folder") if filename else ""
         if filename and parent:
             try:self._activate_project(restore_backup(Path(filename),Path(parent)),"Project backup restored")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Restore failed",str(error))
@@ -635,13 +638,25 @@ class MainWindow(QMainWindow):
 
     def _export_go_path(self,source:str)->None:
         if not source:return
-        destination,_=remembered_file(self,"table_export","Export GO result",Path(source).name,save=True)
+        purpose="graph_export" if Path(source).suffix.lower() in {".png",".pdf",".svg"} else "table_export"
+        destination,_=remembered_file(self,purpose,"Export GO result",Path(source).name,save=True)
         if destination:
             try:export_go(Path(source),Path(destination))
             except OSError as error:QMessageBox.warning(self,"Export",str(error))
 
+    def _selected_go_root(self):
+        outputs=self.analyses_page.go_page.outputs
+        return outputs.run_root if self.project and outputs else None
+
+    def _export_go_workbook(self):
+        root=self._selected_go_root()
+        if root:
+            self._export_go_path(str(root/"GO_analysis.xlsx"))
+
     def _open_go(self)->None:
-        if self.project:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.root/"analyses"/"GO")))
+        root=self._selected_go_root()
+        if self.project:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(root or self.project.root/"analyses"/"GO")))
 
     def _run_kegg(self,parameters:dict,allow_target_outside_background:bool=False)->None:
         if not self.project or self.kegg_worker:return

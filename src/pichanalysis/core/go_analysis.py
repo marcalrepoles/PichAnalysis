@@ -30,6 +30,7 @@ class GOOutputs:
     metadata: dict[str, Any]
     tables: tuple[Path, ...]
     graphs: tuple[Path, ...]
+    run_root: Path | None = None
 
 
 def go_readiness(project: Project | None) -> GOReadiness:
@@ -124,14 +125,20 @@ def prepare_go_arguments(project: Project, *, target_selection: str, background_
         "--outside-count", str(len(outside))]
 
 
-def read_go_outputs(project: Project) -> GOOutputs:
+def read_go_outputs(project: Project, run_id: str | None = None) -> GOOutputs:
     root = project.root / "analyses" / "GO"
+    metadata = "latest_metadata.json"
+    if run_id:
+        if run_id in {".",".."} or any(char in run_id for char in "/\\:"):
+            raise ValueError("Invalid GO run ID.")
+        root = root / "runs" / run_id
+        metadata = "metadata.json"
     try:
         return GOOutputs(pd.read_csv(root / "annotation" / "go_annotations.csv"),
             pd.read_csv(root / "annotation" / "unannotated_proteins.csv"),
             pd.read_csv(root / "summary.csv"),
-            json.loads((root / "latest_metadata.json").read_text(encoding="utf-8")),
-            tuple(sorted(root.glob("**/*.csv"))), tuple(sorted((root / "graphs").glob("*.png"))))
+            json.loads((root / metadata).read_text(encoding="utf-8")),
+            tuple(sorted(root.glob("**/*.csv"))), tuple(sorted((root / "graphs").glob("*.png"))), root)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         raise RuntimeError(f"Invalid GO results: {error}") from error
 

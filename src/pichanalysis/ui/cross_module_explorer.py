@@ -1,5 +1,6 @@
 """Offline, auditable navigation among already persisted analysis results."""
 from __future__ import annotations
+from .dialog_folders import remembered_save
 
 import csv
 
@@ -234,7 +235,7 @@ class CrossModuleExplorer(QWidget):
             self.biological_context_requested.emit(self.context)
     def _export(self):
         if not self.context: return
-        path, _ = QFileDialog.getSaveFileName(self, "Export cross-module summary",
+        path, _ = remembered_save(self,"table_export", "Export cross-module summary",
             "cross_module_summary.csv", "CSV files (*.csv)")
         if not path: return
         with open(path, "w", newline="", encoding="utf-8-sig") as stream:

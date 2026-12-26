@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .dialog_folders import remembered_save
 from .scientific_table import scientific_item, size_scientific_headers
 
 import json
@@ -266,14 +267,14 @@ class InterProPfamPage(QWidget):
     def _export_current(self):
         tables=[x for x in self.tabs.currentWidget().findChildren(QTableWidget)] if not isinstance(self.tabs.currentWidget(),QTableWidget) else [self.tabs.currentWidget()];table=tables[0] if tables else None;frame=self._frames.get(table)
         if frame is None:return QMessageBox.information(self,"Export table","The current panel does not contain an exportable table.")
-        path,_=QFileDialog.getSaveFileName(self,"Export current table","interpro_pfam_table.csv","CSV (*.csv)");path and frame.to_csv(path,index=False)
+        path,_=remembered_save(self,"table_export","Export current table","interpro_pfam_table.csv","CSV (*.csv)");path and frame.to_csv(path,index=False)
     def _export_workbook(self):
         if not self.outputs:return
-        path,_=QFileDialog.getSaveFileName(self,"Export workbook","InterPro_Pfam_analysis.xlsx","Excel workbook (*.xlsx)");path and shutil.copy2(self.outputs.workbook,path)
+        path,_=remembered_save(self,"table_export","Export workbook","InterPro_Pfam_analysis.xlsx","Excel workbook (*.xlsx)");path and shutil.copy2(self.outputs.workbook,path)
     def _export_graph(self):
         data=self.graph_choice.currentData()
         if not data:return
-        path,selected=QFileDialog.getSaveFileName(self,"Export graph","interpro_pfam_plot.png","PNG (*.png);;PDF (*.pdf)")
+        path,selected=remembered_save(self,"graph_export","Export graph","interpro_pfam_plot.png","PNG (*.png);;PDF (*.pdf)")
         if path:
             source=data.get("pdf" if "PDF" in selected or Path(path).suffix.lower()==".pdf" else "png");source and shutil.copy2(source,path)
     def _open_results(self):

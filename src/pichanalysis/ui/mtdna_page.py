@@ -1,5 +1,7 @@
 """Offline mtDNA Evidence analysis UI; all scientific values come from persisted R runs."""
 from __future__ import annotations
+from .figure_preview import FigurePreview
+from .dialog_folders import remembered_save
 
 import shutil
 from pathlib import Path
@@ -102,8 +104,7 @@ class MtdnaPage(QWidget):
             elif key == "comparison": widget = self._page(self.comparison_disclaimer,table)
             else: widget = table
             self.tabs.addTab(widget,label)
-        self.graph_choice = QComboBox(); self.graph_preview = QLabel("No graphs are available for this run.")
-        self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter); self.graph_preview.setMinimumHeight(280)
+        self.graph_choice = QComboBox(); self.graph_preview = FigurePreview("No graphs are available for this run.")
         self.tabs.addTab(self._page(self.graph_choice,self.graph_preview),"Graphs")
         self.history = QComboBox(); self.history_status = QLabel(); self.history_status.setWordWrap(True)
         self.tabs.addTab(self._page(self.history,self.history_status),"History")
@@ -283,33 +284,32 @@ class MtdnaPage(QWidget):
     def _show_graph(self):
         path=self.graph_choice.currentData()
         if path and Path(path).is_file():
-            pixmap=QPixmap(str(path));self.graph_preview.setPixmap(pixmap.scaled(1100,650,
-                Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
+            self.graph_preview.setPixmap(QPixmap(str(path)))
         else:self.graph_preview.setText("No graphs are available for this run.")
 
     def _export_current(self):
         if not self.outputs:return
         widget=self.tabs.currentWidget();key=next((key for key,table in self.tables.items() if widget is table or table.parent() is widget),None)
         if not key or key not in self._frames:return
-        path,_=QFileDialog.getSaveFileName(self,"Export table","mtDNA_table.csv","CSV (*.csv)")
+        path,_=remembered_save(self,"table_export","Export table","mtDNA_table.csv","CSV (*.csv)")
         if path:self._frames[key].to_csv(path,index=False)
 
     def _export_workbook(self):
         if not self.outputs or not self.outputs["workbook"]:return
-        path,_=QFileDialog.getSaveFileName(self,"Export workbook","mtDNA_analysis.xlsx","Excel (*.xlsx)")
+        path,_=remembered_save(self,"table_export","Export workbook","mtDNA_analysis.xlsx","Excel (*.xlsx)")
         if path:shutil.copy2(self.outputs["workbook"],path)
 
     def _export_graph(self):
         source=self.graph_choice.currentData()
         if not source:return
-        path,_=QFileDialog.getSaveFileName(self,"Export graph",Path(source).name,"PNG (*.png)")
+        path,_=remembered_save(self,"graph_export","Export graph",Path(source).name,"PNG (*.png)")
         if path:shutil.copy2(source,path)
 
     def _export_evidence(self):
         if not self.outputs:return
         key=self._selected_value(self.tables["entity_evidence"],"entity_key")
         if not key:return
-        path,_=QFileDialog.getSaveFileName(self,"Export entity evidence",f"{key.replace(':','_')}_evidence.csv","CSV (*.csv)")
+        path,_=remembered_save(self,"table_export","Export entity evidence",f"{key.replace(':','_')}_evidence.csv","CSV (*.csv)")
         if path:
             frame=self._frames["evidence_records"]
             frame[frame.entity_key.astype(str)==key].to_csv(path,index=False)

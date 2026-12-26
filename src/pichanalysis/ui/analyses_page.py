@@ -161,6 +161,8 @@ class AnalysesPage(QWidget):
         module_tabs.addTab(self.kegg_page, "KEGG Pathways")
         module_tabs.addTab(self.reactome_page, "Reactome")
         module_tabs.addTab(self.mitocarta_page, "MitoCarta")
+        self.mitocarta_page.protein_requested.connect(
+            lambda record,metadata:self.open_protein_explorer("mitocarta",str(metadata.get("run_id","")),record,metadata))
         module_tabs.addTab(self.interpro_pfam_page, "InterPro / Pfam")
         module_tabs.addTab(self.string_page, "STRING")
         module_tabs.addTab(self.complex_page, "Complexes")
@@ -174,6 +176,70 @@ class AnalysesPage(QWidget):
         outer_layout = QVBoxLayout(self)
         outer_layout.addWidget(module_tabs)
         module_tabs.currentChanged.connect(self._save_current_module)
+        for module,name,combo in self._history_controls():
+            combo.activated.connect(lambda index,m=module,n=name,c=combo:self._save_run(m,n,c,index))
+        experiment=self.experiment_comparison_page
+        experiment.load_history.clicked.connect(lambda:self._save_run(
+            "experiment_comparison_page","history",experiment.history,experiment.history.currentIndex()))
+        for module,name,combo in self._view_controls():
+            combo.activated.connect(lambda index,m=module,n=name,c=combo:self._save_view(m,n,c,index))
+
+    def _history_controls(self):
+        for module in ("go_page","kegg_page","reactome_page","mitocarta_page","interpro_pfam_page",
+                       "string_page","complex_page","mtdna_page","proteomics_qc_page","gsea_page",
+                       "differential_analysis_page","biological_context_page","experiment_comparison_page"):
+            page=getattr(self,module)
+            for name in ("history","prep_history","stat_history","comparison_history"):
+                combo=getattr(page,name,None)
+                if isinstance(combo,QComboBox):
+                    yield module,name,combo
+
+    def _save_run(self,module,name,combo,index):
+        key=self._module_preference_key()
+        value=combo.itemText(index) if module=="biological_context_page" else combo.itemData(index) or combo.itemText(index)
+        if key and index>=0 and isinstance(value,str) and value:
+            QSettings("PichAnalysis","PichAnalysis").setValue(f"{key}/runs/{module}/{name}",value)
+
+    def _view_controls(self):
+        for module in ("go_page","reactome_page","mitocarta_page","interpro_pfam_page","string_page",
+                       "complex_page","mtdna_page","proteomics_qc_page","experiment_comparison_page"):
+            for name in ("graph_picker","graph_choice","enrichment_filter","membership_filter","sub_filter","path_filter"):
+                combo=getattr(getattr(self,module),name,None)
+                if isinstance(combo,QComboBox):
+                    yield module,name,combo
+
+    def _save_view(self,module,name,combo,index):
+        key=self._module_preference_key()
+        if key and index>=0:
+            QSettings("PichAnalysis","PichAnalysis").setValue(f"{key}/view/{module}/{name}",combo.itemText(index))
+
+    def restore_frozen_selection(self):
+        key=self._module_preference_key()
+        if not key:
+            return
+        settings=QSettings("PichAnalysis","PichAnalysis")
+        for module,name,combo in self._history_controls():
+            value=settings.value(f"{key}/runs/{module}/{name}","",type=str)
+            if not value and name=="history" and module in {"string_page","complex_page","mtdna_page"}:
+                identifiers=[combo.itemData(i) for i in range(combo.count())]
+                value=max((item for item in identifiers if isinstance(item,str) and item),default="")
+            if not value:
+                continue
+            index=combo.findData(value)
+            if index<0:
+                index=combo.findText(value)
+            if index<0:
+                continue
+            combo.setCurrentIndex(index)
+            if module=="go_page":
+                self.go_page.load_history(index)
+            elif module=="experiment_comparison_page":
+                self.experiment_comparison_page._load_history()
+        for module,name,combo in self._view_controls():
+            value=settings.value(f"{key}/view/{module}/{name}","",type=str)
+            index=combo.findText(value) if value else -1
+            if index>=0:
+                combo.setCurrentIndex(index)
 
     def _module_preference_key(self):
         if not self.project:

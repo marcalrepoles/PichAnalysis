@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .dialog_folders import remembered_directory
 
 from pathlib import Path
 
@@ -83,7 +84,7 @@ class AnnotationSection(QWidget):
             for row in range(table.rowCount()):
                 table.setRowHidden(row,bool(needle) and not any(needle in (table.item(row,column).text().casefold() if table.item(row,column) else "") for column in range(table.columnCount())))
     def export_result(self):
-        folder=QFileDialog.getExistingDirectory(self,"Export biological annotations")
+        folder=remembered_directory(self,"table_export","Export biological annotations")
         if folder and self.result:self.service.export(self.result,self.identity,Path(folder))
     def open_selected(self):
         table=self.tables.currentWidget()
@@ -203,7 +204,7 @@ class EntityCard(QWidget):
         self.state.setText(" | ".join((presence["state"], differential["state"], comparison["state"])))
 
     def export_data(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Export experimental data")
+        folder = remembered_directory(self,"table_export", "Export experimental data")
         if folder:
             self.service.export(self.identity, Path(folder), presence_run=self.presence_run.currentData(),
                 differential_run=self.differential_run.currentData(), comparison_run=self.comparison_run.currentData())

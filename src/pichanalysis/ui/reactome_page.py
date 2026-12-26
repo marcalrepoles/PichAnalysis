@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .dialog_folders import remembered_save
 from .analysis_layout import show_run_status
 from .scientific_table import scientific_item, size_scientific_headers
 
@@ -479,7 +480,7 @@ class ReactomePage(QWidget):
     def _export_diagram(self) -> None:
         source=self.manager.reactome.diagram_path(str(self.pathway.currentData()))
         if not source:return
-        filename,_=QFileDialog.getSaveFileName(self,"Export original Reactome diagram",source.name,"PNG (*.png)")
+        filename,_=remembered_save(self,"graph_export","Export original Reactome diagram",source.name,"PNG (*.png)")
         if filename:
             destination=Path(filename);destination=destination if destination.suffix else destination.with_suffix(".png")
             try:shutil.copy2(source,destination)
@@ -564,7 +565,7 @@ class ReactomePage(QWidget):
         if frame is None:
             QMessageBox.information(self, "Export table", "The current panel does not contain an exportable table.")
             return
-        filename, _ = QFileDialog.getSaveFileName(self, "Export current table", "reactome_table.csv", "CSV (*.csv)")
+        filename, _ = remembered_save(self,"table_export", "Export current table", "reactome_table.csv", "CSV (*.csv)")
         if filename:
             try:
                 frame.to_csv(filename, index=False)
@@ -574,7 +575,7 @@ class ReactomePage(QWidget):
     def _export_workbook(self) -> None:
         if not self.outputs:
             return
-        filename, _ = QFileDialog.getSaveFileName(self, "Export workbook", "Reactome_analysis.xlsx", "Excel workbook (*.xlsx)")
+        filename, _ = remembered_save(self,"table_export", "Export workbook", "Reactome_analysis.xlsx", "Excel workbook (*.xlsx)")
         if filename:
             try:
                 export_reactome_artifact(self.outputs.workbook, Path(filename))
@@ -585,7 +586,7 @@ class ReactomePage(QWidget):
         data = self.graph_choice.currentData()
         if not data:
             return
-        filename, selected_filter = QFileDialog.getSaveFileName(self, "Export graph", "reactome_plot.png", "PNG (*.png);;PDF (*.pdf)")
+        filename, selected_filter = remembered_save(self,"graph_export", "Export graph", "reactome_plot.png", "PNG (*.png);;PDF (*.pdf)")
         if not filename:
             return
         suffix = ".pdf" if "PDF" in selected_filter or Path(filename).suffix.lower() == ".pdf" else ".png"

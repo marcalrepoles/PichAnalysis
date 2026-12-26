@@ -1,9 +1,10 @@
 from __future__ import annotations
+from .dialog_folders import remembered_directory
 from pathlib import Path
 import pandas as pd
 from PySide6.QtCore import QThread,Signal
 from PySide6.QtGui import QBrush,QColor
-from PySide6.QtWidgets import (QCheckBox,QComboBox,QFileDialog,QFormLayout,QHBoxLayout,QLabel,QLineEdit,QMessageBox,QPushButton,QSpinBox,QTabWidget,QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget)
+from PySide6.QtWidgets import (QCheckBox,QComboBox,QFileDialog,QFormLayout,QGridLayout,QHBoxLayout,QLabel,QLineEdit,QMessageBox,QProgressBar,QPushButton,QSpinBox,QTabWidget,QTableWidget,QTableWidgetItem,QVBoxLayout,QWidget)
 from ..core.interaction_network import InteractionNetworkBuilder,NetworkLimitExceeded,apply_experimental_overlay,export_network
 from ..core.pathway_overlays import LAYER_TYPES,OverlaySource,discover_frozen_tables,load_frozen_table,suggested_fields
 from ..core.protein_explorer import BiologicalIdentity
@@ -26,14 +27,17 @@ class InteractionNetworkPage(QWidget):
         self.score=QSpinBox();self.score.setRange(0,1000);self.score.setValue(400);self.max_nodes=QSpinBox();self.max_nodes.setRange(1,100000);self.max_nodes.setValue(500);self.max_edges=QSpinBox();self.max_edges.setRange(1,1000000);self.max_edges.setValue(2000)
         self.build=QPushButton("Build network");self.expand=QPushButton("Expand selected nodes");self.remove=QPushButton("Remove selected nodes");self.open_protein=QPushButton("Open selected protein in Protein Explorer");self.export=QPushButton("Export network package…")
         self.overlay_type=QComboBox();self.overlay_type.addItems([x for x in LAYER_TYPES if x not in {"GSEA Leading Edge","Custom Protein Set"}]);self.overlay_table=QComboBox();self.apply_overlay=QPushButton("Apply frozen node overlay")
-        form=QFormLayout();form.addRow("Seed proteins",self.seeds);filters=QHBoxLayout()
-        for box in (self.string_physical,self.string_functional,self.biogrid_physical,self.biogrid_genetic):filters.addWidget(box)
+        form=QFormLayout();form.addRow("Seed proteins",self.seeds);filters=QGridLayout()
+        for index,box in enumerate((self.string_physical,self.string_functional,self.biogrid_physical,self.biogrid_genetic)):
+            filters.addWidget(box,index//2,index%2)
         form.addRow("Evidence sources",filters);form.addRow("Minimum native STRING score",self.score);form.addRow("Maximum nodes",self.max_nodes);form.addRow("Maximum interactions",self.max_edges)
         overlay_row=QHBoxLayout();overlay_row.addWidget(self.overlay_type);overlay_row.addWidget(self.overlay_table);overlay_row.addWidget(self.apply_overlay);form.addRow("Experimental overlay",overlay_row)
         actions=QHBoxLayout()
         for button in (self.build,self.expand,self.remove,self.open_protein,self.export):actions.addWidget(button)
+        actions.addStretch()
         self.status=QLabel("No network loaded.");self.status.setWordWrap(True);self.viewer=StringNetworkViewer();self.details=QTableWidget();tabs=QTabWidget();tabs.addTab(self.viewer,"Network");tabs.addTab(self.details,"Selected evidence")
-        layout=QVBoxLayout(self);layout.addLayout(form);layout.addLayout(actions);layout.addWidget(self.status);layout.addWidget(tabs,1)
+        self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide()
+        layout=QVBoxLayout(self);layout.addLayout(form);layout.addLayout(actions);layout.addWidget(self.status);layout.addWidget(self.progress);layout.addWidget(tabs,1)
         self.build.clicked.connect(self._build);self.expand.clicked.connect(self._expand);self.remove.clicked.connect(self._remove);self.open_protein.clicked.connect(self._open);self.export.clicked.connect(self._export);self.viewer.node_selected.connect(self._node);self.viewer.edge_selected.connect(self._edge);self.overlay_type.currentTextChanged.connect(self._refresh_overlays);self.apply_overlay.clicked.connect(self._apply_overlay)
     def set_project(self,project):
         self.project=project;settings=project.config.get("interaction_network_explorer",{}) if project else {}
@@ -63,9 +67,23 @@ class InteractionNetworkPage(QWidget):
     def _sources(self):return tuple(name for name,box in (("string_physical",self.string_physical),("string_functional",self.string_functional),("biogrid_physical",self.biogrid_physical),("biogrid_genetic",self.biogrid_genetic)) if box.isChecked())
     def _builder(self):return InteractionNetworkBuilder(self.manager,self.max_nodes.value(),self.max_edges.value())
     def _build(self):
+        if self.is_running():
+            return
         seeds=[x.strip() for x in self.seeds.text().replace(";",",").split(",") if x.strip()]
         if not seeds:return self.status.setText("Enter at least one explicit protein identifier.")
-        self.worker=NetworkWorker(self._builder(),seeds,self._sources(),self.score.value());self.worker.succeeded.connect(self._loaded);self.worker.failed.connect(self._failed);self.worker.start();self.status.setText("Loading interactions from installed snapshots…")
+        self.worker=NetworkWorker(self._builder(),seeds,self._sources(),self.score.value())
+        self.worker.succeeded.connect(self._loaded)
+        self.worker.failed.connect(self._failed)
+        self.worker.finished.connect(self._build_finished)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.build.setEnabled(False)
+        self.progress.show()
+        self.status.setText("Loading interactions from installed snapshots…")
+        self.worker.start()
+    def _build_finished(self):
+        self.worker=None
+        self.build.setEnabled(True)
+        self.progress.hide()
     def _loaded(self,network):self.network=network;self._render();self._persist();self.status.setText(f"{len(network.nodes)} nodes and {len(network.edges)} unique interacting pairs. Individual evidence records remain separate.")
     def _failed(self,message):self.status.setText(message);QMessageBox.warning(self,"Network construction failed",message)
     def _outputs(self):
@@ -105,7 +123,7 @@ class InteractionNetworkPage(QWidget):
         self.protein_requested.emit(BiologicalIdentity(f"network|{node.tax_id}|{identifier}","protein","Interaction-network node",node.tax_id,"",node.node_id,"Interaction Network",{"uniprot_accession":(identifier,)},"Installed interaction snapshots",context={"network":self.network.context}))
     def _export(self):
         if not self.network:return
-        folder=QFileDialog.getExistingDirectory(self,"Choose a new network export folder")
+        folder=remembered_directory(self,"table_export","Choose a new network export folder")
         if folder:
             destination=Path(folder)/"interaction_network_export";export_network(self.network,destination);self.viewer.export_image(destination/"network.png")
     def is_running(self):return bool(self.worker and self.worker.isRunning())

@@ -1,17 +1,19 @@
 """Functional comparison embedded in Experiment Comparison."""
 from __future__ import annotations
+from .dialog_folders import remembered_directory, remembered_save
 
 import json
 import shutil
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import functional_comparison as functional
+from .figure_preview import FigurePreview
 
 
 LABELS = {"go": "GO", "kegg": "KEGG", "reactome": "Reactome",
@@ -58,24 +60,26 @@ class ModulePanel(QWidget):
             view = ResultTable(f"{LABELS[module]} {title}")
             result_tabs.addTab(view, title)
             self.views[key] = view
-        self.graph = QLabel()
+        self.graph = FigurePreview("No comparison figure.")
+        result_tabs.addTab(self.graph, "Figure")
         self.export_workbook = QPushButton("Export functional workbook...")
         self.context_a = QPushButton("Open A biological context")
         self.context_b = QPushButton("Open B biological context")
         self.context_a.setEnabled(False)
         self.context_b.setEnabled(False)
-        controls = QHBoxLayout()
-        for side in ("A", "B"):
-            controls.addWidget(self.source_labels[side])
-            controls.addWidget(self.source_buttons[side])
-        for label, combo in (("Run A", self.run_a), ("Run B", self.run_b)):
-            controls.addWidget(QLabel(label))
-            controls.addWidget(combo)
-        controls.addWidget(self.compare_button)
+        controls = QGridLayout()
+        for row, (side,combo) in enumerate((("A",self.run_a),("B",self.run_b))):
+            self.source_labels[side].setWordWrap(True)
+            controls.addWidget(QLabel(f"Source {side}"),row,0)
+            controls.addWidget(self.source_labels[side],row,1)
+            controls.addWidget(self.source_buttons[side],row,2)
+            controls.addWidget(combo,row,3)
+        controls.setColumnStretch(1,1)
         history_bar = QHBoxLayout()
         history_bar.addWidget(QLabel("History"))
         history_bar.addWidget(self.history)
         history_bar.addWidget(self.load_button)
+        history_bar.addWidget(self.compare_button)
         unit_bar = QHBoxLayout()
         unit_bar.addWidget(QLabel("Comparable unit"))
         unit_bar.addWidget(self.unit)
@@ -87,8 +91,7 @@ class ModulePanel(QWidget):
         layout.addWidget(self.warning)
         layout.addLayout(unit_bar)
         layout.addWidget(result_tabs, 1)
-        layout.addWidget(self.graph)
-        layout.addWidget(self.export_workbook)
+        layout.addWidget(self.export_workbook,0,Qt.AlignmentFlag.AlignLeft)
         self.compare_button.clicked.connect(self._compare)
         for side in ("A", "B"):
             self.source_buttons[side].clicked.connect(lambda _checked=False, selected=side: self._choose_project(selected))
@@ -158,7 +161,7 @@ class ModulePanel(QWidget):
                     self.warning.setText(f"Could not list {side} runs: {error}")
 
     def _choose_project(self, side):
-        path = QFileDialog.getExistingDirectory(self, f"Select functional source project {side}")
+        path = remembered_directory(self,"project_open", f"Select functional source project {side}")
         if path:
             from ..core.project import open_project
             try:
@@ -184,6 +187,9 @@ class ModulePanel(QWidget):
         if not self.run_a.currentData() or not self.run_b.currentData():
             self.warning.setText("Select both persisted runs explicitly.")
             return
+        self.warning.setText("Comparing frozen functional results…")
+        self.warning.repaint()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             root = functional.compare(self.project, functional.FunctionalSpec(
                 self.comparison_run_id, self.module,
@@ -197,6 +203,8 @@ class ModulePanel(QWidget):
         except Exception as error:
             self.warning.setText(str(error))
             QMessageBox.warning(self, "Functional comparison unavailable", str(error))
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _load_selected(self):
         if not self.project or not self.history.currentData():
@@ -274,7 +282,7 @@ class ModulePanel(QWidget):
         if not self.loaded:
             return
         source = self.loaded["root"] / "functional_comparison.xlsx"
-        target, _ = QFileDialog.getSaveFileName(self, "Export functional workbook",
+        target, _ = remembered_save(self,"table_export", "Export functional workbook",
             source.name, "Excel workbook (*.xlsx)")
         if target:
             shutil.copy2(source, target)
