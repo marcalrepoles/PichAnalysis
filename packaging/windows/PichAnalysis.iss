@@ -28,6 +28,7 @@ UninstallDisplayIcon={app}\PichAnalysis.exe
 SetupIconFile={#BundleDir}\_internal\branding\icon.ico
 UsePreviousAppDir=yes
 CloseApplications=yes
+AppMutex=PichAnalysis.Desktop.InstallGuard
 RestartApplications=no
 DisableProgramGroupPage=yes
 WizardStyle=modern

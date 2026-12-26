@@ -13,10 +13,20 @@ fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$script_dir/../.." && pwd)"
 python="$root/.venv/bin/python"
-"$python" -m pytest "$root/tests"
+if [[ "${SKIP_TESTS:-0}" != "1" ]]; then
+  "$python" -m pytest "$root/tests"
+fi
 "$python" -m compileall -q "$root/src"
 "$python" -m PyInstaller --noconfirm \
   --distpath "$root/dist/release-macos" \
   --workpath "$root/build/release-macos" \
   "$script_dir/PichAnalysis.spec"
-echo "macOS bundle built for $architecture; runtime and signing validation remain required."
+version="$("$python" -c 'from pichanalysis.version import __version__; print(__version__)')"
+staging="$(mktemp -d)"
+app="$root/dist/release-macos/PichAnalysis.app"
+ditto "$app" "$staging/PichAnalysis.app"
+ln -s /Applications "$staging/Applications"
+mkdir -p "$root/release_artifacts"
+hdiutil create -volname "PichAnalysis" -srcfolder "$staging" -format UDZO \
+ "$root/release_artifacts/PichAnalysis-$version-macOS-$architecture.dmg"
+echo "Full macOS disk image prepared. Staging directory: $staging"

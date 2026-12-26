@@ -15,7 +15,9 @@ parts = tuple(int(part) for part in VERSION.split(".")) + (0,)
 datas = [(str(path), "r_scripts") for path in sorted((ROOT / "r_scripts").glob("*.R"))]
 datas += [(str(path), "r_scripts/lib") for path in sorted((ROOT / "r_scripts" / "lib").glob("*.R"))]
 datas += [(str(ROOT / "docs" / name), "docs") for name in ("installation-windows.md", "runtime-dependencies.md")]
-datas += [(str(ROOT / "docs" / "releases" / "0.2.0.md"), "docs/releases")]
+release_notes = ROOT / "docs" / "releases" / f"{VERSION}.md"
+if release_notes.is_file():
+    datas.append((str(release_notes), "docs/releases"))
 datas += [(str(ROOT / "THIRD_PARTY_NOTICES.txt"), ".")]
 datas += [(str(ROOT / name), "branding") for name in ("icon.ico", "splash.png")]
 

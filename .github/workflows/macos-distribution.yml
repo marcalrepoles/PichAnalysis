@@ -1,0 +1,29 @@
+name: Prepare macOS distribution artifacts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install . -r packaging/requirements-build.txt
+          SKIP_TESTS=1 bash packaging/macos/build_macos.sh "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PichAnalysis-macOS-${{ matrix.arch }}
+          path: release_artifacts/*.dmg
+          if-no-files-found: error

@@ -100,6 +100,10 @@ def main() -> int:
     if sys.platform == "win32":
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PichAnalysis.Desktop")
+        create_mutex = ctypes.windll.kernel32.CreateMutexW
+        create_mutex.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p)
+        create_mutex.restype = ctypes.c_void_p
+        create_mutex(None, False, "PichAnalysis.Desktop.InstallGuard")
     application = QApplication.instance() or QApplication(sys.argv)
     application.setApplicationName("PichAnalysis")
     window, splash = show_branded_window(application)

@@ -63,7 +63,7 @@ from .scripts_page import ScriptsPage
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle(f"PichAnalysis {__version__}")
+        self.setWindowTitle(f"PichAnalysis — v{__version__}")
         self.resize(1100, 720)
         self.project: Project | None = None
         self.runtime = RRuntime()
@@ -118,6 +118,8 @@ class MainWindow(QMainWindow):
         self.interaction_network_page.protein_requested.connect(self._open_protein_explorer)
         self.protein_explorer_page.network_requested.connect(self._open_network_explorer)
         self.navigation.setCurrentRow(0)
+        from .update_controller import UpdateController
+        self.update_controller = UpdateController(self)
         self.project_page.new_button.clicked.connect(self._new_project)
         self.project_page.open_button.clicked.connect(self._open_project)
         self.project_page.recent_open_requested.connect(self._open_recent_project)
@@ -241,7 +243,7 @@ class MainWindow(QMainWindow):
                 self.scientific_results_page.is_running())
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self._operation_in_progress():
+        if self._operation_in_progress() or (hasattr(self,"update_controller") and self.update_controller.busy()):
             QMessageBox.information(
                 self, "Operation in progress",
                 "Wait for the current analysis or database download before closing PichAnalysis.",

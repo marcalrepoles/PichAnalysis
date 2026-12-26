@@ -1,12 +1,15 @@
 """macOS windowed app specification; execute only on macOS."""
 
 from pathlib import Path
+import runpy
 
 ROOT = Path(SPECPATH).resolve().parents[1]
+version = runpy.run_path(str(ROOT / "src/pichanalysis/version.py"))["__version__"]
 datas = [(str(path), "r_scripts") for path in sorted((ROOT / "r_scripts").glob("*.R"))]
 datas += [(str(path), "r_scripts/lib") for path in sorted((ROOT / "r_scripts" / "lib").glob("*.R"))]
 datas += [(str(ROOT / "docs" / name), "docs") for name in ("installation-windows.md", "runtime-dependencies.md")]
 datas += [(str(ROOT / "THIRD_PARTY_NOTICES.txt"), ".")]
+datas += [(str(ROOT / name), "branding") for name in ("icon.ico", "splash.png")]
 
 a = Analysis([str(ROOT / "packaging" / "windows" / "launcher.py")],
     pathex=[str(ROOT / "src")], binaries=[], datas=datas, hiddenimports=[],
@@ -16,4 +19,5 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="PichAnalysis",
     debug=False, bootloader_ignore_signals=False, strip=False, upx=False,
     console=False, target_arch=None)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="PichAnalysis")
-app = BUNDLE(coll, name="PichAnalysis.app", icon=None, bundle_identifier="org.pichanalysis.app")
+app = BUNDLE(coll, name="PichAnalysis.app", icon=None, bundle_identifier="org.pichanalysis.app",
+    version=version, info_plist={"CFBundleVersion":version})
