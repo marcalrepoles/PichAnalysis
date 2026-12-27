@@ -6,7 +6,7 @@ import csv
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLabel,
-    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QTableWidget,
+    QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.cross_module_integration import (open_cross_module_index,
@@ -29,14 +29,14 @@ class CrossModuleExplorer(QWidget):
         self.help = QLabel("Cross-module navigation links existing analysis results. It does not recompute analyses or reinterpret an experimental feature as multiple quantitative measurements.")
         self.help.setWordWrap(True); layout.addWidget(self.help)
         search_row = QHBoxLayout()
-        self.search = QLineEdit(); self.search.setPlaceholderText("Feature ID, source row, original ID, UniProt, Gene Symbol or NCBI Gene")
+        self.search = QLineEdit(); self.search.setPlaceholderText("Search gene, protein or identifier")
         self.search_button = QPushButton("Search local index")
         self.rebuild_button = QPushButton("Rebuild index")
         for widget in (self.search, self.search_button, self.rebuild_button): search_row.addWidget(widget)
         layout.addLayout(search_row)
         self.source_table = QTableWidget(0, 6)
         self.source_table.setHorizontalHeaderLabels(["Module", "Run", "Type", "Feature", "Source row", "Identifier"])
-        layout.addWidget(QLabel("Select a source feature or entity")); layout.addWidget(self.source_table, 1)
+        layout.addWidget(QLabel("Select a source feature or entity"))
         self.identity = QPlainTextEdit(); self.identity.setReadOnly(True)
         self.entity = QLabel("Select a source record to see its biological identity.")
         self.entity.setWordWrap(True)
@@ -47,7 +47,12 @@ class CrossModuleExplorer(QWidget):
         caveat.setWordWrap(True); layout.addWidget(caveat)
         self.matches_table = QTableWidget(0, 8)
         self.matches_table.setHorizontalHeaderLabels(["Module", "Run", "Run date", "Database snapshot", "Match", "Match basis", "Target", "Details"])
-        layout.addWidget(self.matches_table, 2)
+        splitter=QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.source_table)
+        splitter.addWidget(self.matches_table)
+        splitter.setStretchFactor(0,1)
+        splitter.setStretchFactor(1,2)
+        layout.addWidget(splitter,1)
         self.details = QPlainTextEdit(); self.details.setReadOnly(True)
         details_toggle = QCheckBox("Technical details")
         layout.addWidget(details_toggle)

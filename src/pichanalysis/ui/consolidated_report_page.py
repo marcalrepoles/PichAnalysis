@@ -2,10 +2,11 @@
 from __future__ import annotations
 from .dialog_folders import remembered_directory
 from .dialog_folders import remembered_file
+from .figure_preview import FigurePreview
 
 from PySide6.QtCore import QThread, Qt, QUrl, Signal
-from PySide6.QtGui import QCloseEvent, QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout,
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget)
@@ -64,6 +65,7 @@ class ConsolidatedReportPage(QWidget):
         side = QVBoxLayout()
         side.addWidget(QLabel("Section order - select runs explicitly"))
         self.order = QListWidget()
+        self.order.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         side.addWidget(self.order, 1)
         row = QHBoxLayout()
         self.move_up = QPushButton("Move up")
@@ -104,9 +106,13 @@ class ConsolidatedReportPage(QWidget):
         layout.addWidget(self.preview)
         buttons = QHBoxLayout()
         self.refresh = QPushButton("Refresh source runs")
+        self.preview_figure = QPushButton("Preview selected figure…")
+        self.preview_figure.setEnabled(False)
         self.generate = QPushButton("Generate report")
         self.generate.setEnabled(False)
-        buttons.addWidget(self.refresh); buttons.addWidget(self.generate)
+        buttons.addWidget(self.refresh)
+        buttons.addWidget(self.preview_figure)
+        buttons.addWidget(self.generate)
         layout.addLayout(buttons)
         layout.addWidget(QLabel("Historical reports"))
         self.history = QTableWidget(0, 6)
@@ -126,6 +132,10 @@ class ConsolidatedReportPage(QWidget):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.sources_tree.itemChanged.connect(self._selection_changed)
+        self.sources_tree.currentItemChanged.connect(
+            lambda item, previous: self.preview_figure.setEnabled(self._selected_figure() is not None))
+        self.preview_figure.clicked.connect(self._show_figure)
+        self.order.model().rowsMoved.connect(self._update_preview)
         self.order.currentRowChanged.connect(self._order_selected)
         self.notes.textChanged.connect(self._save_note)
         self.move_up.clicked.connect(lambda: self._move(-1))
@@ -137,6 +147,33 @@ class ConsolidatedReportPage(QWidget):
         self.export_html.clicked.connect(lambda: self._export("html"))
         self.export_pdf.clicked.connect(lambda: self._export("pdf"))
         self.export_bundle.clicked.connect(lambda: self._export("bundle"))
+
+    def _selected_figure(self):
+        item = self.sources_tree.currentItem()
+        if item is None or item.parent() is None:
+            return None
+        run = self.runs.get(item.parent().data(0, Qt.ItemDataRole.UserRole))
+        if run is None:
+            return None
+        artifact_id = item.data(0, Qt.ItemDataRole.UserRole)
+        return next((artifact for artifact in run.artifacts
+                     if artifact.artifact_id == artifact_id and artifact.kind == "figure"), None)
+
+    def _show_figure(self):
+        artifact = self._selected_figure()
+        if artifact is None:
+            return
+        image = QPixmap(str(artifact.path))
+        if image.isNull():
+            QMessageBox.information(self, "Figure preview", "A preview is unavailable for this figure file.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(artifact.label)
+        preview = FigurePreview()
+        QVBoxLayout(dialog).addWidget(preview)
+        dialog.resize(720, 480)
+        preview.setPixmap(image)
+        dialog.exec()
 
     def set_project(self, project):
         self.project = project
@@ -151,6 +188,7 @@ class ConsolidatedReportPage(QWidget):
         return bool(self.worker and self.worker.isRunning())
 
     def refresh_sources(self):
+        self.preview_figure.setEnabled(False)
         self.sources_tree.blockSignals(True)
         self.sources_tree.clear()
         self.order.clear()

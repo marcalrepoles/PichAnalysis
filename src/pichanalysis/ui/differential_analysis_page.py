@@ -1,5 +1,6 @@
 """Two-stage, offline Differential Analysis interface over frozen R artifacts."""
 from __future__ import annotations
+from .analysis_layout import scrollable_configuration
 from .dialog_folders import remembered_save
 
 import json
@@ -120,6 +121,7 @@ class DifferentialAnalysisPage(QWidget):
         self.direction = self._note("Effect direction: Condition A − Condition B")
         layout.addWidget(self.direction)
         self.samples = QTableWidget(0, 6)
+        self.samples.setMinimumHeight(210)
         self.samples.setHorizontalHeaderLabels(["Use", "Sample", "Column", "Condition", "Replicate", "Quantification type"])
         self.samples.itemChanged.connect(self._update_state)
         layout.addWidget(self.samples)
@@ -151,9 +153,11 @@ class DifferentialAnalysisPage(QWidget):
         form.addRow("Minimum observed replicates per condition", self.minimum_observed)
         form.addRow(self._note("Feature eligibility is determined before imputation."))
         form.addRow(self.other_confirmed)
+        self.handling_form = form
         layout.addWidget(handling)
         imputation = QGroupBox("Optional imputation")
         form = QFormLayout(imputation)
+        self.imputation_form = form
         self.imputation = QComboBox()
         for label, value in (("No imputation", "none"), ("MinProb", "MinProb"),
             ("QRILC", "QRILC"), ("KNN", "KNN")):
@@ -186,7 +190,8 @@ class DifferentialAnalysisPage(QWidget):
             table = QTableWidget(); self.prep_tables[key] = table
             self.prep_audit.addTab(table, label)
         layout.addWidget(self.prep_audit)
-        self.stage_tabs.addTab(page, "Prepare data")
+        self.prep_audit.setMinimumHeight(180)
+        self.stage_tabs.addTab(scrollable_configuration(page,self.prepare_button), "Prepare data")
         self._imputation_changed()
 
     def _build_statistics(self):
@@ -223,6 +228,7 @@ class DifferentialAnalysisPage(QWidget):
         form.addRow("Count type", self.count_type)
         form.addRow(self.count_confirmed)
         form.addRow("DEqMS variance fit", self.deqms_fit_method)
+        self.statistics_form = form
         form.addRow(self._note("DEqMS requires positive integer peptide or PSM counts used in quantification. Sequence coverage is not a count. No fallback method is applied."))
         self.trend = QCheckBox("Use intensity trend in empirical Bayes moderation")
         self.robust = QCheckBox("Use robust empirical Bayes moderation")
@@ -245,7 +251,7 @@ class DifferentialAnalysisPage(QWidget):
         self.statistics_button = QPushButton("Run differential statistics")
         self.statistics_button.clicked.connect(self._start_statistics)
         layout.addWidget(self.statistics_button); layout.addStretch()
-        self.stage_tabs.addTab(page, "Run differential statistics")
+        self.stage_tabs.addTab(scrollable_configuration(page,self.statistics_button), "Run differential statistics")
 
     def _build_results(self):
         page = QWidget(); layout = QVBoxLayout(page)
@@ -420,6 +426,7 @@ class DifferentialAnalysisPage(QWidget):
             self.samples.item(row, 3).text() == name for row in range(self.samples.rowCount())) for name in (a, b)}
         families = self._selected_family()
         family = next(iter(families)) if len(families) == 1 else None
+        self.handling_form.setRowVisible(self.other_confirmed,family=="other_quantitative")
         self.family.setText("Quantification family: " + FAMILIES.get(family, "not available"))
         if not self.project:
             message = "Open a project to prepare differential data."
@@ -468,13 +475,14 @@ class DifferentialAnalysisPage(QWidget):
             self.method_readiness.setText("limma is selected. BH-FDR is the default criterion; nominal p-values are unadjusted.")
         for widget in (self.count_column,self.count_type,self.count_confirmed,self.deqms_fit_method):
             widget.setEnabled(deqms)
+            self.statistics_form.setRowVisible(widget,deqms)
 
     def _imputation_changed(self, *_):
         method = self.imputation.currentData()
         for widget, visible in ((self.seed, method in ("MinProb", "QRILC")),
             (self.q, method == "MinProb"), (self.sigma, method in ("MinProb", "QRILC")),
             (self.margin, method in ("MinProb", "QRILC")), (self.k, method == "KNN")):
-            widget.setVisible(visible)
+            self.imputation_form.setRowVisible(widget,visible)
 
     def preparation_parameters(self):
         return PreparationParameters(self.condition_a.currentText(), self.condition_b.currentText(),

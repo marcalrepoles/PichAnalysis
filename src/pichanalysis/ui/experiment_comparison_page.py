@@ -8,9 +8,9 @@ from pathlib import Path
 import pandas as pd
 from PySide6.QtCore import Qt, QSortFilterProxyModel, Signal
 from PySide6.QtGui import QPixmap, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTabWidget, QTableView,
-    QTextEdit, QVBoxLayout, QWidget)
+    QStackedWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from ..core import experiment_comparison as comparison
 from ..core.differential_analysis import list_runs as list_differential_runs
@@ -317,8 +317,14 @@ class ExperimentComparisonPage(QWidget):
             self.source_layout.setDirection(direction)
 
     def protein_explorer_record(self):
-        widget=self.tabs.currentWidget() if hasattr(self,"tabs") else None
+        widget=self._active_result_table()
         return widget.selected_record() if isinstance(widget,ResultTable) else None
+
+    def _active_result_table(self):
+        widget=self.tabs.currentWidget() if hasattr(self,"tabs") else None
+        if widget is getattr(self,"matrix_page",None) and widget is not None:
+            return self.matrix_results.currentWidget()
+        return widget
 
     def __init__(self):
         super().__init__()
@@ -410,10 +416,30 @@ class ExperimentComparisonPage(QWidget):
             view = ResultTable(title)
             self.views[key] = view
             self.tabs.addTab(view, title)
-        for key, (a, b) in comparison.DIFFERENTIAL_SET_KEYS.items():
-            view = ResultTable(f"{a} / {b}")
-            self.views[key] = view
-            self.tabs.addTab(view, f"{a[:3]} / {b[:3]}")
+        self.matrix_page = QWidget()
+        matrix_layout = QVBoxLayout(self.matrix_page)
+        matrix = QGridLayout()
+        matrix.addWidget(QLabel("Dataset A ↓ / Dataset B →"),0,0)
+        states = ("Increased","Not significant","Decreased")
+        for index,state in enumerate(states,1):
+            matrix.addWidget(QLabel(state),index,0)
+            matrix.addWidget(QLabel(state),0,index)
+        self.matrix_results = QStackedWidget()
+        self.matrix_buttons = {}
+        for index,(key,(a,b)) in enumerate(comparison.DIFFERENTIAL_SET_KEYS.items()):
+            row,column=divmod(index,3)
+            view=ResultTable(f"{states[row]} in A / {states[column]} in B")
+            self.views[key]=view
+            self.matrix_results.addWidget(view)
+            button=QPushButton("—")
+            button.setAccessibleName(view.name)
+            button.setToolTip(view.name)
+            button.clicked.connect(lambda _checked=False,v=view:self.matrix_results.setCurrentWidget(v))
+            matrix.addWidget(button,row+1,column+1)
+            self.matrix_buttons[key]=button
+        matrix_layout.addLayout(matrix)
+        matrix_layout.addWidget(self.matrix_results,1)
+        self.tabs.addTab(self.matrix_page,"Differential matrix")
         for key, (a, b) in comparison.QUALITATIVE_SET_KEYS.items():
             view = ResultTable(f"Detection {a} / {b}")
             self.views[key] = view
@@ -673,6 +699,9 @@ class ExperimentComparisonPage(QWidget):
             lines.append("These descriptive classes do not test experiment-by-treatment interaction.")
         self.summary.setText("\n".join(lines))
         for key, view in self.views.items():
+            if key in self.matrix_buttons:
+                frame=loaded["tables"].get(key)
+                self.matrix_buttons[key].setText(str(len(frame)) if frame is not None else "—")
             if key == "ambiguous":
                 parts = []
                 for name, side in (("ambiguous", "Ambiguous"), ("unmapped_a", "Unmapped A"),
@@ -729,7 +758,7 @@ class ExperimentComparisonPage(QWidget):
     def _open_context(self):
         if not self.loaded:
             return
-        widget = self.tabs.currentWidget()
+        widget = self._active_result_table()
         if not isinstance(widget, ResultTable):
             QMessageBox.information(self, "Choose a protein", "Select a comparison table row first.")
             return

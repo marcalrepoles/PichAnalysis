@@ -2,7 +2,7 @@
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QAbstractItemView, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -19,9 +19,12 @@ class ProteinSelection(QWidget):
         self.count = QLabel()
         clear = QPushButton("Clear selection")
         clear.clicked.connect(self.items.clearSelection)
+        review = QPushButton("Review selection…")
+        review.clicked.connect(self._review_selection)
         row = QHBoxLayout()
         row.addWidget(self.count, 1)
         row.addWidget(clear)
+        row.addWidget(review)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.search)
@@ -31,6 +34,33 @@ class ProteinSelection(QWidget):
         self.items.itemSelectionChanged.connect(self._update_count)
         self.items.itemSelectionChanged.connect(self.itemSelectionChanged)
         self._update_count()
+
+    def _review_selection(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Selected proteins")
+        layout=QVBoxLayout(dialog)
+        review=QListWidget()
+        review.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        selected=self.selectedItems()
+        for index,source in enumerate(selected):
+            item=QListWidgetItem(source.text())
+            item.setData(Qt.ItemDataRole.UserRole,index)
+            review.addItem(item)
+        layout.addWidget(review)
+        actions=QHBoxLayout()
+        remove=QPushButton("Remove selected")
+        done=QPushButton("Done")
+        def remove_selected():
+            for item in review.selectedItems():
+                selected[item.data(Qt.ItemDataRole.UserRole)].setSelected(False)
+                review.takeItem(review.row(item))
+        remove.clicked.connect(remove_selected)
+        done.clicked.connect(dialog.accept)
+        actions.addWidget(remove)
+        actions.addWidget(done)
+        actions.addStretch()
+        layout.addLayout(actions)
+        dialog.exec()
 
     def _apply_search(self):
         terms = self.search.text().casefold().split()

@@ -1,5 +1,7 @@
 """Offline Proteomics QC explorer. Scientific values come only from persisted R runs."""
 from __future__ import annotations
+from .analysis_layout import scrollable_configuration
+from .scientific_table import scientific_item, size_scientific_headers
 from .dialog_folders import remembered_save
 
 import shutil
@@ -95,6 +97,7 @@ class ProteomicsQCPage(QWidget):
         self._selected_graph = None
         self._fit = True
         self.samples = QTableWidget(0, 6)
+        self.samples.setMinimumHeight(210)
         self.samples.setHorizontalHeaderLabels(["Use", "Sample", "Column", "Condition", "Replicate", "Quantification type"])
         self.samples.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.samples.itemChanged.connect(self._selection_changed)
@@ -117,21 +120,17 @@ class ProteomicsQCPage(QWidget):
         self.progress.setRange(0, 0)
         self.progress.hide()
         self.status = QLabel()
-        config = QGroupBox("1. Quantitative samples")
+        config = QGroupBox("Quantitative samples")
         config_layout = QVBoxLayout(config)
         for widget in (self.samples, self.family, self.readiness):
             config_layout.addWidget(widget)
-        handling = QGroupBox("2. Data handling")
+        handling = QGroupBox("Data handling")
         form = QFormLayout(handling)
         form.addRow("Transformation", self.transformation)
         form.addRow(self.zero_missing)
         form.addRow(self.handling_warning)
         form.addRow(QLabel("Proteomics QC does not impute missing values."))
         form.addRow(QLabel("QC metrics are descriptive. Samples are not automatically excluded."))
-        run_group = QGroupBox("3. Run quality control")
-        run_layout = QVBoxLayout(run_group)
-        for widget in (self.run_button, self.progress, self.status):
-            run_layout.addWidget(widget)
         self.history = QComboBox()
         self.history.currentIndexChanged.connect(self._load_history)
         self.history_metadata = QLabel("No run loaded.")
@@ -139,10 +138,13 @@ class ProteomicsQCPage(QWidget):
         history_row = QHBoxLayout()
         history_row.addWidget(QLabel("Historical run"))
         history_row.addWidget(self.history, 1)
-        result_box = QGroupBox("4. Results")
+        result_box = QWidget()
         result_layout = QVBoxLayout(result_box)
-        result_layout.addLayout(history_row)
-        result_layout.addWidget(self.history_metadata)
+        history_page = QWidget()
+        history_layout = QVBoxLayout(history_page)
+        history_layout.addLayout(history_row)
+        history_layout.addWidget(self.history_metadata)
+        history_layout.addStretch()
         self.tabs = QTabWidget()
         self.tables = {}
         self.table_tabs = {}
@@ -230,10 +232,20 @@ class ProteomicsQCPage(QWidget):
         actions = QHBoxLayout()
         for widget in (self.export_table, self.export_workbook, self.export_graph, self.open_results, self.explore_button):
             actions.addWidget(widget)
+        actions.addStretch()
+        result_layout.addLayout(actions)
+        settings = QWidget()
+        settings_layout = QVBoxLayout(settings)
+        for widget in (config, handling, self.progress, self.status):
+            settings_layout.addWidget(widget)
+        settings_layout.addStretch()
+        sections = QTabWidget()
+        self.sections = sections
+        sections.addTab(scrollable_configuration(settings, self.run_button), "Configuration")
+        sections.addTab(result_box, "Results")
+        sections.addTab(history_page, "History")
         main = QVBoxLayout(self)
-        for widget in (config, handling, run_group, result_box):
-            main.addWidget(widget)
-        main.addLayout(actions)
+        main.addWidget(sections)
         self._update_actions()
 
     def _explore_selected(self):
@@ -375,7 +387,8 @@ class ProteomicsQCPage(QWidget):
         table.setHorizontalHeaderLabels([str(column).replace("_", " ").title() for column in frame.columns])
         for row, values in enumerate(frame.itertuples(index=False, name=None)):
             for col, value in enumerate(values):
-                table.setItem(row, col, QTableWidgetItem("NA" if value is None or str(value) == "" else str(value)))
+                table.setItem(row, col, scientific_item("NA" if value is None or str(value)=="" else value,frame.columns[col]))
+        size_scientific_headers(table)
 
     def _filter(self, group, key):
         if key not in self._frames:
@@ -392,6 +405,7 @@ class ProteomicsQCPage(QWidget):
         self._fill(self.tables[(group, key)], frame)
 
     def show_outputs(self, outputs):
+        self.sections.setCurrentIndex(1)
         self.outputs = outputs
         self._frames = dict(outputs["tables"])
         run = outputs["run_root"]

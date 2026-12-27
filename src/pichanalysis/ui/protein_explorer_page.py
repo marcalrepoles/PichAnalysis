@@ -7,7 +7,7 @@ import pandas as pd
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+    QLineEdit, QPushButton, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..core.project import Project
 from ..core.protein_explorer import (BiologicalIdentity, ProteinExplorerService,
@@ -242,8 +242,19 @@ class ProteinExplorerPage(QWidget):
         self.results = QTableWidget(0, 9)
         self.results.setHorizontalHeaderLabels(["Match", "Name", "Identifiers", "Organism", "Taxonomy ID",
             "Entity type", "Dataset", "Experimental data", "Identification source"])
-        self.results.setSortingEnabled(True); layout.addWidget(self.results, 1)
-        self.cards = QTabWidget(); self.cards.setTabsClosable(True); layout.addWidget(self.cards, 3)
+        self.results.setSortingEnabled(True)
+        self.cards = QTabWidget(); self.cards.setTabsClosable(True)
+        splitter=QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.results)
+        splitter.addWidget(self.cards)
+        splitter.setStretchFactor(0,1)
+        splitter.setStretchFactor(1,4)
+        layout.addWidget(splitter,1)
+        show_search=QPushButton("Show search results")
+        show_search.setCheckable(True)
+        show_search.setChecked(True)
+        show_search.toggled.connect(self.results.setVisible)
+        toolbar.addWidget(show_search)
         search.clicked.connect(self.search); self.query.returnPressed.connect(self.search)
         open_button.clicked.connect(self._open_selected); self.results.cellDoubleClicked.connect(lambda *_: self._open_selected())
         self.cards.tabCloseRequested.connect(self._close_tab); self.cards.currentChanged.connect(lambda *_: self._persist())

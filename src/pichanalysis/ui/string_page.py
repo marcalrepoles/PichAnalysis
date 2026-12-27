@@ -69,6 +69,7 @@ class StringPage(QWidget):
         configuration.addWidget(QLabel("1. Database"));configuration.addWidget(self.database);configuration.addWidget(self.open_database)
         form=QFormLayout();form.addRow("2. Seeds / target",self.target);form.addRow("Manual seed selection",self.manual)
         form.addRow("3. Network",self.network_type);form.addRow("Confidence threshold",self.threshold_preset);form.addRow("Custom threshold",self.custom_threshold)
+        self.selection_form=form
         form.addRow("4. Maximum hop",self.max_hop);form.addRow("Direct-neighbor selection",self.selection_mode)
         configuration.addLayout(form)
         for widget in (self.seed_count,self.presence_help,self.network_help,self.threshold_value,self.selection_help,QLabel("5. Analysis settings"),self.advanced,self.guard_help,self.readiness,self.run_button,self.progress,self.running_text):configuration.addWidget(widget)
@@ -159,7 +160,7 @@ class StringPage(QWidget):
             item.setData(Qt.ItemDataRole.UserRole,int(row["source_row"]));self.manual.addItem(item)
 
     def _selection_changed(self):
-        self.manual.setVisible(self.target.currentData()=="Manual selection")
+        self.selection_form.setRowVisible(self.manual,self.target.currentData()=="Manual selection")
         self._update_seed_count();self._mode_help()
     def _update_seed_count(self):
         if self.mapping_frame.empty:self.seed_count.setText("Selected seeds: 0");return
@@ -182,6 +183,7 @@ class StringPage(QWidget):
         else:self.selection_help.setText("Includes proteins connected directly to at least one selected seed.")
     def _threshold_changed(self):
         custom=self.threshold_preset.currentData()=="Custom";self.custom_threshold.setEnabled(custom)
+        self.selection_form.setRowVisible(self.custom_threshold,custom)
         value=self.custom_threshold.value() if custom else {"Exploratory":150,"Functional":400,"Robust":700}.get(self.threshold_preset.currentData(),400)
         self.threshold_value.setText(f"Confidence threshold: {value} (PichAnalysis preset)" if not custom else f"Confidence threshold: {value} (custom)")
 
