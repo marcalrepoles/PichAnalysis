@@ -14,7 +14,8 @@ parts = tuple(int(part) for part in VERSION.split(".")) + (0,)
 # Only application-owned runtime R scripts are distributed; never tests or snapshots.
 datas = [(str(path), "r_scripts") for path in sorted((ROOT / "r_scripts").glob("*.R"))]
 datas += [(str(path), "r_scripts/lib") for path in sorted((ROOT / "r_scripts" / "lib").glob("*.R"))]
-datas += [(str(ROOT / "docs" / name), "docs") for name in ("installation-windows.md", "runtime-dependencies.md")]
+datas += [(str(ROOT / "docs" / name), "docs")
+          for name in ("installation-windows.md", "installation-macos.md", "runtime-dependencies.md")]
 release_notes = ROOT / "docs" / "releases" / f"{VERSION}.md"
 if release_notes.is_file():
     datas.append((str(release_notes), "docs/releases"))

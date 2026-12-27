@@ -14,8 +14,8 @@ ROOT = Path(__file__).parents[1]
 
 
 def test_single_version_source_and_metadata():
-    assert __version__ == "0.2.0"
-    assert windows_file_version() == "0.2.0.0"
+    assert __version__ == "0.3.0"
+    assert windows_file_version() == "0.3.0.0"
     assert "dynamic = [\"version\"]" in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert "from .version import __version__" in (ROOT / "src/pichanalysis/__init__.py").read_text(encoding="utf-8")
 
@@ -89,10 +89,10 @@ def test_branding_assets_and_minimum_splash(monkeypatch):
     assert window.isVisible() and not splash.isVisible()
     window.close()
 
-def test_020_packaged_modules_and_release_notes():
+def test_packaged_modules_and_current_release_notes():
     specification = (ROOT / "packaging/windows/PichAnalysis.spec").read_text(encoding="utf-8")
-    assert '"releases" / "0.2.0.md"' in specification
-    assert (ROOT / "docs/releases/0.2.0.md").is_file()
+    assert '"releases" / f"{VERSION}.md"' in specification
+    assert (ROOT / "docs/releases" / f"{__version__}.md").is_file()
     from pichanalysis.ui.biological_context_page import BiologicalContextPage
     from pichanalysis.ui.experiment_comparison_page import ExperimentComparisonPage
     from pichanalysis.ui.functional_comparison_widget import FunctionalComparisonWidget

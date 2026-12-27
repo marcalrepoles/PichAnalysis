@@ -7,7 +7,11 @@ ROOT = Path(SPECPATH).resolve().parents[1]
 version = runpy.run_path(str(ROOT / "src/pichanalysis/version.py"))["__version__"]
 datas = [(str(path), "r_scripts") for path in sorted((ROOT / "r_scripts").glob("*.R"))]
 datas += [(str(path), "r_scripts/lib") for path in sorted((ROOT / "r_scripts" / "lib").glob("*.R"))]
-datas += [(str(ROOT / "docs" / name), "docs") for name in ("installation-windows.md", "runtime-dependencies.md")]
+datas += [(str(ROOT / "docs" / name), "docs")
+          for name in ("installation-windows.md", "installation-macos.md", "runtime-dependencies.md")]
+release_notes = ROOT / "docs" / "releases" / f"{version}.md"
+if release_notes.is_file():
+    datas.append((str(release_notes), "docs/releases"))
 datas += [(str(ROOT / "THIRD_PARTY_NOTICES.txt"), ".")]
 datas += [(str(ROOT / name), "branding") for name in ("icon.ico", "splash.png")]
 
