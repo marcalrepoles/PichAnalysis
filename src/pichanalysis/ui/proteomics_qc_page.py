@@ -1,5 +1,7 @@
 """Offline Proteomics QC explorer. Scientific values come only from persisted R runs."""
 from __future__ import annotations
+from .compact_controls import ActionBar
+from .figure_preview import ExpandedFigureView, FigurePreview
 from .analysis_layout import scrollable_configuration
 from .scientific_table import scientific_item, size_scientific_headers
 from .dialog_folders import remembered_save
@@ -95,7 +97,6 @@ class ProteomicsQCPage(QWidget):
         self._workers = []
         self._running = False
         self._selected_graph = None
-        self._fit = True
         self.samples = QTableWidget(0, 6)
         self.samples.setMinimumHeight(210)
         self.samples.setHorizontalHeaderLabels(["Use", "Sample", "Column", "Condition", "Replicate", "Quantification type"])
@@ -195,26 +196,28 @@ class ProteomicsQCPage(QWidget):
             self.tabs.addTab(panel, group)
         self.graph_choice = QComboBox()
         self.graph_choice.currentIndexChanged.connect(self._show_graph)
-        self.graph_preview = QLabel("Graph not available for this run.")
-        self.graph_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.graph_preview.setMinimumHeight(260)
-        self.graph_scroll = QScrollArea()
-        self.graph_scroll.setWidgetResizable(True)
-        self.graph_scroll.setWidget(self.graph_preview)
+        self.graph_preview = ExpandedFigureView(QPixmap())
+        self.graph_preview.setText("Graph not available for this run.")
         self.previous = QPushButton("Previous")
         self.next = QPushButton("Next")
         self.fit = QPushButton("Fit")
         self.actual = QPushButton("Actual size")
         self.previous.clicked.connect(lambda: self.graph_choice.setCurrentIndex(max(0, self.graph_choice.currentIndex()-1)))
         self.next.clicked.connect(lambda: self.graph_choice.setCurrentIndex(min(self.graph_choice.count()-1, self.graph_choice.currentIndex()+1)))
-        self.fit.clicked.connect(lambda: self._set_fit(True))
-        self.actual.clicked.connect(lambda: self._set_fit(False))
+        self.fit.clicked.connect(self.graph_preview.fit)
+        self.actual.clicked.connect(lambda: self.graph_preview.zoom())
+        zoom_in = QPushButton("Zoom In")
+        zoom_out = QPushButton("Zoom Out")
+        expand = QPushButton("Expand figure…")
+        zoom_in.clicked.connect(lambda: self.graph_preview.zoom(1.25))
+        zoom_out.clicked.connect(lambda: self.graph_preview.zoom(.8))
+        expand.clicked.connect(self._expand_graph)
         graph_page = QWidget()
         graph_layout = QVBoxLayout(graph_page)
         graph_layout.addWidget(self.graph_choice)
-        graph_layout.addWidget(self.graph_scroll, 1)
-        navigation = QHBoxLayout()
-        for widget in (self.previous, self.next, self.fit, self.actual):
+        graph_layout.addWidget(self.graph_preview, 1)
+        navigation = ActionBar()
+        for widget in (self.previous, self.next, self.fit, self.actual, zoom_in, zoom_out, expand):
             navigation.addWidget(widget)
         graph_layout.addLayout(navigation)
         self.tabs.addTab(graph_page, "Graphs")
@@ -229,7 +232,7 @@ class ProteomicsQCPage(QWidget):
         self.open_results.clicked.connect(self._open_results)
         self.explore_button = QPushButton("Explore across analyses...")
         self.explore_button.clicked.connect(self._explore_selected)
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for widget in (self.export_table, self.export_workbook, self.export_graph, self.open_results, self.explore_button):
             actions.addWidget(widget)
         actions.addStretch()
@@ -280,9 +283,11 @@ class ProteomicsQCPage(QWidget):
                 for col, value in enumerate((f"S{row+1:03d}", entry["column"], entry["condition"],
                     entry["replicate"], FAMILIES.get(family, family)), 1):
                     item = QTableWidgetItem(str(value or "Missing"))
+                    item.setToolTip(item.text())
                     item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                     self.samples.setItem(row, col, item)
                 self.samples.item(row, 0).setData(Qt.ItemDataRole.UserRole, family)
+        size_scientific_headers(self.samples)
         self.samples.blockSignals(False)
         self._selection_changed()
         self._refresh_history()
@@ -470,12 +475,16 @@ class ProteomicsQCPage(QWidget):
             for run_id in list_runs(self.project):
                 try:
                     meta = load_run(self.project, run_id)["metadata"]
-                    label = (f"{meta.get('created_at')} | {FAMILIES.get(meta.get('quantification_type'), meta.get('quantification_type'))} | "
-                        f"{meta.get('transformation')} | zero missing: {meta.get('zero_is_missing')} | "
-                        f"{meta.get('sample_count')} samples | {', '.join(meta.get('conditions', []))} | {run_id}")
+                    date = str(meta.get("created_at") or "Unknown date").replace("T", " ")[:16]
+                    family = FAMILIES.get(meta.get("quantification_type"), meta.get("quantification_type"))
+                    conditions = ", ".join(meta.get("conditions") or []) or "Unknown conditions"
+                    label = f"{date} | {family or 'Unknown quantification'} | {conditions} | {meta.get('transformation') or 'Unknown transformation'}"
+                    details = f"{meta.get('created_at')} | {label} | {run_id}"
                 except Exception:
-                    label = f"{run_id} — Incomplete run"
+                    label = "Incomplete QC run"
+                    details = run_id
                 self.history.addItem(label, run_id)
+                self.history.setItemData(self.history.count()-1, details, Qt.ItemDataRole.ToolTipRole)
         if selected:
             index = self.history.findData(selected)
             if index >= 0:
@@ -494,22 +503,18 @@ class ProteomicsQCPage(QWidget):
         except Exception as error:
             self.status.setText(f"Incomplete run: {error}")
 
-    def _set_fit(self, fit):
-        self._fit = fit
-        self._show_graph()
+    def _expand_graph(self):
+        if self._selected_graph is not None:
+            FigurePreview.show_expanded(QPixmap(str(self._selected_graph)), self)
 
     def _show_graph(self):
         source = self.graph_choice.currentData()
         if source and Path(source).is_file():
             self._selected_graph = Path(source)
             pixmap = QPixmap(str(source))
-            if self._fit:
-                pixmap = pixmap.scaled(1000, 600, Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation)
             self.graph_preview.setPixmap(pixmap)
         else:
             self._selected_graph = None
-            self.graph_preview.clear()
             self.graph_preview.setText("Graph not available for this run.")
         self._update_actions()
 

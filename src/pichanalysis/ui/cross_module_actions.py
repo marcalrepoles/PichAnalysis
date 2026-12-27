@@ -2,6 +2,25 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import QLabel, QPushButton, QTableWidget
+from .compact_controls import ActionBar
+
+
+def _add_result_action(page, button, hint):
+    if not hasattr(page, "_result_action_bar"):
+        layout = page.layout()
+        bar = layout.itemAt(layout.count()-1).layout() if layout.count() else None
+        if not isinstance(bar, ActionBar):
+            bar = ActionBar()
+            layout.addLayout(bar)
+        page._result_action_bar = bar
+    page._result_action_bar.addWidget(button)
+    hint.hide()
+    page.layout().addWidget(hint)
+
+
+def _action_feedback(hint, text=""):
+    hint.setText(text)
+    hint.setVisible(bool(text))
 
 
 IDENTIFIER_COLUMNS = (
@@ -57,7 +76,7 @@ def selected_record(page):
 
 def attach_protein_explorer_action(page, module_id, callback):
     button=QPushButton("Open in Protein Explorer");hint=QLabel("");hint.setWordWrap(True)
-    page.layout().addWidget(button);page.layout().addWidget(hint)
+    _add_result_action(page, button, hint)
     def open_selected():
         record=selected_record(page)
         outputs=(getattr(page,"statistics",None) if module_id=="differential" else
@@ -75,8 +94,8 @@ def attach_protein_explorer_action(page, module_id, callback):
         else: metadata=outputs.get("metadata",{}) if isinstance(outputs,dict) else getattr(outputs,"metadata",{}) if outputs is not None else {}
         run_id=str(metadata.get("run_id",getattr(getattr(page,"history",None),"currentText",lambda:"" )()))
         if not record or not run_id:
-            hint.setText("Select one identifiable row from a loaded historical run first.");return
-        hint.clear();callback(module_id,run_id,record,metadata)
+            _action_feedback(hint, "Select one identifiable row from a loaded historical run first.");return
+        _action_feedback(hint);callback(module_id,run_id,record,metadata)
     button.clicked.connect(open_selected);page.protein_explorer_button=button;page.protein_explorer_hint=hint
     return button
 
@@ -86,8 +105,7 @@ def attach_explore_action(page, module_id, callback):
     button = QPushButton("Explore across analyses...")
     hint = QLabel("")
     hint.setWordWrap(True)
-    page.layout().addWidget(button)
-    page.layout().addWidget(hint)
+    _add_result_action(page, button, hint)
 
     def explore():
         outputs = getattr(page, "statistics", None) if module_id == "differential" else getattr(page, "outputs", None)
@@ -95,9 +113,9 @@ def attach_explore_action(page, module_id, callback):
         run_id = str(metadata.get("run_id", ""))
         identifier = selected_identifier(page)
         if not run_id or not identifier:
-            hint.setText("Select one result row in the loaded run before exploring across analyses.")
+            _action_feedback(hint, "Select one result row in the loaded run before exploring across analyses.")
             return
-        hint.clear()
+        _action_feedback(hint)
         callback(module_id, run_id, identifier)
 
     button.clicked.connect(explore)
@@ -111,8 +129,7 @@ def attach_biological_context_action(page, module_id, callback):
     button.setEnabled(False)
     hint = QLabel("")
     hint.setWordWrap(True)
-    page.layout().addWidget(button)
-    page.layout().addWidget(hint)
+    _add_result_action(page, button, hint)
 
     def selection():
         identifier = selected_identifier(page)
@@ -144,7 +161,7 @@ def attach_biological_context_action(page, module_id, callback):
     def explore():
         run_id, identifier = selection()
         if not run_id or not identifier:
-            hint.setText("Select one entity in a loaded run first.")
+            _action_feedback(hint, "Select one entity in a loaded run first.")
             return
         rows = [table for table in page.findChildren(QTableWidget)
                 if table.isVisible() and table.currentRow() >= 0 and table.selectedItems()]
@@ -158,7 +175,7 @@ def attach_biological_context_action(page, module_id, callback):
                     if item and item.text().isdigit():
                         source_row = int(item.text())
                     break
-        hint.clear()
+        _action_feedback(hint)
         callback(module_id, run_id, identifier, source_row)
 
     for table in page.findChildren(QTableWidget):

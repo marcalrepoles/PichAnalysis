@@ -6,6 +6,23 @@ import pandas as pd
 from PySide6.QtWidgets import QHeaderView, QTableWidgetItem
 
 
+def _header_label(label):
+    if "_" not in label:
+        return label
+    canonical = {"id": "ID", "ncbi": "NCBI", "uniprot": "UniProt", "fdr": "FDR",
+                 "go": "GO", "kegg": "KEGG", "pfam": "Pfam", "interpro": "InterPro",
+                 "mtdna": "mtDNA", "p": "p"}
+    return " ".join(canonical.get(part.lower(), part.capitalize()) for part in label.split("_"))
+
+
+class ScientificHeader(QHeaderView):
+    """Localize the header presentation while retaining lookup and export keys."""
+
+    def initStyleOptionForIndex(self, option, index):
+        super().initStyleOptionForIndex(option, index)
+        option.text = _header_label(option.text)
+
+
 def scientific_item(value, column_name):
     raw = "" if pd.isna(value) else str(value)
     shown = raw
@@ -30,6 +47,11 @@ def scientific_item(value, column_name):
 
 def size_scientific_headers(table):
     header = table.horizontalHeader()
+    if not isinstance(header, ScientificHeader):
+        section, order = header.sortIndicatorSection(), header.sortIndicatorOrder()
+        header = ScientificHeader(header.orientation(), table)
+        table.setHorizontalHeader(header)
+        header.setSortIndicator(section, order)
     header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
     header.setStretchLastSection(True)
     for column in range(table.columnCount()):
@@ -37,12 +59,19 @@ def size_scientific_headers(table):
         if item:
             label = item.text()
             item.setToolTip(label)
-            width = min(340, header.fontMetrics().horizontalAdvance(label) + 28)
+            width = min(340, header.fontMetrics().horizontalAdvance(_header_label(label)) + 28)
+            if label.lower().replace(" ", "_") in {
+                "name", "description", "pathway", "pathway_name", "protein_name", "complex_name",
+            }:
+                width = max(width, 210)
             for row in range(min(table.rowCount(), 12)):
                 cell = table.item(row, column)
                 if cell:
+                    if not cell.toolTip():
+                        cell.setToolTip(cell.text())
                     width = max(width, min(320, header.fontMetrics().horizontalAdvance(cell.text()) + 22))
             if table.columnWidth(column) < width:
                 table.setColumnWidth(column, width)
-    if table.columnCount() == 2 and table.horizontalHeaderItem(0).text().casefold() == "metric":
+    first = table.horizontalHeaderItem(0)
+    if table.columnCount() == 2 and first and first.text().casefold() == "metric":
         table.setColumnWidth(0, max(270, table.columnWidth(0)))

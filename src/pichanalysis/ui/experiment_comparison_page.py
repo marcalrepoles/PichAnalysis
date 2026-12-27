@@ -1,5 +1,6 @@
 """Experiment Comparison setup, frozen results, exports and history."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save, remembered_directory, remembered_file
 
 import shutil
@@ -132,13 +133,13 @@ class SourceBox(QWidget):
         form.addRow("Alias", self.alias)
         form.addRow("Source", self.location)
         form.addRow("Source project", self.project_details)
-        buttons = QHBoxLayout()
+        buttons = ActionBar()
         buttons.addWidget(self.browse)
         buttons.addWidget(self.current)
         buttons.addWidget(self.select_dataset)
         buttons.addWidget(self.frozen)
         form.addRow(buttons)
-        project_buttons = QHBoxLayout()
+        project_buttons = ActionBar()
         project_buttons.addWidget(self.active_project_button)
         project_buttons.addWidget(self.other_project)
         form.addRow(project_buttons)
@@ -485,7 +486,7 @@ class ExperimentComparisonPage(QWidget):
             self.derived_destination.addItem(module.upper() if module != "domains" else "InterPro / Pfam", module)
         self.analyze_set = QPushButton("Analyze this set...")
         self.analyze_set.clicked.connect(self._analyze_derived)
-        derived_bar = QHBoxLayout()
+        derived_bar = ActionBar()
         derived_bar.addWidget(QLabel("Derived set"))
         derived_bar.addWidget(self.derived_set)
         derived_bar.addWidget(QLabel("Destination"))
@@ -496,7 +497,7 @@ class ExperimentComparisonPage(QWidget):
         layout.addLayout(derived_bar)
         self.context_button = QPushButton("Biological context...")
         self.context_button.setEnabled(False)
-        layout.addWidget(self.context_button)
+        derived_bar.addWidget(self.context_button)
         self.context_button.clicked.connect(self._open_context)
         self.mapping_button.clicked.connect(self._select_mapping)
         self.source_a.config_changed.connect(self._refresh_identity_options)

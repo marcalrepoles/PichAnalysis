@@ -1,5 +1,6 @@
 """Complex Portal analysis UI: scientific values are read only from persisted runs."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
 
 import json
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
     QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSpinBox, QTabWidget,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
+from .analysis_layout import DatabaseDescription, compact_database_details, frozen_enrichment_note, scrollable_configuration
 from .figure_preview import FigurePreview
 from ..core.complex_analysis import (ComplexParameters, ComplexTargetOutsideBackgroundError,
     list_complex_runs, map_complex_experiment, read_complex_outputs, run_complex_analysis)
@@ -85,10 +86,11 @@ class ComplexPage(QWidget):
         self.progress = QProgressBar(); self.progress.setRange(0,0); self.progress.hide()
         self.running_text = QLabel()
         config = QWidget(); layout = QVBoxLayout(config)
+        self.manual_label = QLabel("Manual target selection")
         for widget in (QLabel("1. Database"),self.database,self.open_database,self.open_database_folder,
             self._help("This analysis uses manually curated human complexes from Complex Portal. Predicted hu.MAP/MuSIC complexes are not included."),
             QLabel("2. Target set"),self.target,
-            QLabel("Manual target selection"),self.manual,
+            self.manual_label,self.manual,
             self.target_count,self.presence_help,QLabel("3. Background"),self.background,self.background_manual,
             self._help("The background represents experimentally eligible proteins, including proteins without curated Complex Portal membership."),
             QLabel("4. Analysis settings"),self.advanced,
@@ -132,7 +134,7 @@ class ComplexPage(QWidget):
         self.export_table = QPushButton("Export current table..."); self.export_workbook = QPushButton("Export workbook...")
         self.export_graph = QPushButton("Export graph..."); self.export_details = QPushButton("Export complex details...")
         self.open_results = QPushButton("Open Complexes results folder")
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for button in (self.export_table,self.export_workbook,self.export_graph,self.export_details,self.open_results):actions.addWidget(button)
         outer=QVBoxLayout(self); outer.addWidget(QLabel("Complexes — Homo sapiens")); outer.addWidget(self.tabs,1); outer.addLayout(actions)
         self.open_database.clicked.connect(self.open_database_requested)
@@ -150,6 +152,7 @@ class ComplexPage(QWidget):
         self.export_table.clicked.connect(self._export_current); self.export_workbook.clicked.connect(self._export_workbook)
         self.export_graph.clicked.connect(self._export_graph); self.export_details.clicked.connect(self._export_details)
         self.open_results.clicked.connect(self._open_results)
+        self._selection_changed()
 
     @staticmethod
     def _help(text):
@@ -215,8 +218,10 @@ class ComplexPage(QWidget):
         self._selection_changed()
 
     def _selection_changed(self):
-        self.manual.setEnabled(self.target.currentData()=="Manual selection")
-        self.background_manual.setEnabled(self.background.currentData()=="Manual selection")
+        manual = self.target.currentData()=="Manual selection"
+        self.manual_label.setVisible(manual)
+        self.manual.setVisible(manual)
+        self.background_manual.setVisible(self.background.currentData()=="Manual selection")
         count=self.mapping_frame.loc[self.mapping_frame.mapping_status=="mapped_unique","canonical_uniprot"].nunique() if not self.mapping_frame.empty else 0
         self.target_count.setText(f"Uniquely resolved canonical proteins: {count}")
         self.run_button.setEnabled(bool(count) and not self._running and self.readiness.text()=="Ready for Complex Portal analysis.")
@@ -262,7 +267,10 @@ class ComplexPage(QWidget):
                 path=run/"inputs"/f"{key}.csv"; frame=pd.read_csv(path) if path.is_file() else pd.DataFrame()
             self._fill(widget,frame)
         self._filter_coverage(); self._filter_enrichment()
-        if tables["complex_enrichment_significant"].empty:
+        note = frozen_enrichment_note(run / "inputs", "canonical_uniprot")
+        if note:
+            self.enrichment_status.setText(note)
+        elif tables["complex_enrichment_significant"].empty:
             self.enrichment_status.setText("No complexes met the selected FDR threshold.")
         else:self.enrichment_status.setText(f"{len(tables['complex_enrichment_significant'])} complexes met the selected FDR threshold.")
         self.graph_choice.blockSignals(True); self.graph_choice.clear()

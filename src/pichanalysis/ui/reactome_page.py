@@ -1,6 +1,7 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
-from .analysis_layout import show_run_status
+from .analysis_layout import add_history_run, show_run_status
 from .scientific_table import scientific_item, size_scientific_headers
 
 from pathlib import Path
@@ -13,13 +14,13 @@ from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
-    QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..core.database_manager import DatabaseManager
 from .protein_selection import ProteinSelection
 from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
-from .figure_preview import FigurePreview
+from .figure_preview import ExpandedFigureView, FigurePreview
 from ..core.organism import get_organism
 from ..core.project import Project
 from ..core.r_runtime import RRuntime
@@ -119,6 +120,9 @@ class ReactomePage(QWidget):
         form = QFormLayout()
         form.addRow("2. Target set", self.target)
         form.addRow("Manual selection", self.manual)
+        self.selection_form = form
+        form.setRowVisible(self.manual, False)
+        self.manual_help.hide()
         form.addRow("3. Background", self.background)
         config_layout = QVBoxLayout(config)
         config_layout.addWidget(QLabel("1. Database"))
@@ -162,16 +166,19 @@ class ReactomePage(QWidget):
         manage_diagrams = QPushButton("Manage pathway resources")
         manage_diagrams.clicked.connect(self.open_database_requested)
         pathway_layout.addWidget(manage_diagrams,0,Qt.AlignmentFlag.AlignLeft)
-        pathway_layout.addWidget(self.pathway_members)
         self.diagram_status = QLabel("No pathway selected.")
         self.diagram_status.setWordWrap(True)
-        self.diagram_image = QLabel("No local diagram is available.")
-        self.diagram_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.diagram_scroll = QScrollArea(); self.diagram_scroll.setWidget(self.diagram_image); self.diagram_scroll.setWidgetResizable(True); self.diagram_scroll.setMinimumHeight(280)
+        self.diagram_image = ExpandedFigureView(QPixmap())
+        self.diagram_image.setText("No local diagram is available.")
+        diagram_split = QSplitter(Qt.Orientation.Vertical)
+        diagram_split.addWidget(self.diagram_image)
+        diagram_split.addWidget(self.pathway_members)
+        diagram_split.setStretchFactor(0, 4)
+        diagram_split.setStretchFactor(1, 1)
         self.diagram_open = QPushButton("Open pathway diagram"); self.diagram_fit = QPushButton("Fit to Window"); self.diagram_actual = QPushButton("Actual Size"); self.diagram_zoom_out = QPushButton("Zoom Out"); self.diagram_zoom_in = QPushButton("Zoom In"); self.diagram_export = QPushButton("Export Reactome Diagram...")
-        diagram_actions = QHBoxLayout()
+        diagram_actions = ActionBar()
         for button in (self.diagram_open,self.diagram_fit,self.diagram_actual,self.diagram_zoom_out,self.diagram_zoom_in,self.diagram_export): diagram_actions.addWidget(button)
-        pathway_layout.addWidget(self.diagram_status); pathway_layout.addLayout(diagram_actions); pathway_layout.addWidget(self.diagram_scroll)
+        pathway_layout.addWidget(self.diagram_status); pathway_layout.addLayout(diagram_actions); pathway_layout.addWidget(diagram_split, 1)
         attribution = QLabel("Reactome pathway diagrams — © Reactome, licensed under CC BY 4.0."); attribution.setWordWrap(True); pathway_layout.addWidget(attribution)
 
         self.protein = QComboBox()
@@ -224,7 +231,7 @@ class ReactomePage(QWidget):
         self.export_workbook = QPushButton("Export workbook...")
         self.export_graph = QPushButton("Export graph...")
         self.open_folder = QPushButton("Open Reactome results folder")
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for button in (self.export_table, self.export_workbook, self.export_graph, self.open_folder):
             button.setEnabled(False)
             actions.addWidget(button)
@@ -247,7 +254,7 @@ class ReactomePage(QWidget):
         self.export_graph.clicked.connect(self._export_graph)
         self.open_folder.clicked.connect(self._open_results_folder)
         self.diagram_open.clicked.connect(lambda:self._show_diagram(self.pathway.currentData()))
-        self.diagram_fit.clicked.connect(self._fit_diagram); self.diagram_actual.clicked.connect(lambda:self._set_diagram_scale(1.0)); self.diagram_zoom_out.clicked.connect(lambda:self._set_diagram_scale(self._diagram_scale/1.25)); self.diagram_zoom_in.clicked.connect(lambda:self._set_diagram_scale(self._diagram_scale*1.25)); self.diagram_export.clicked.connect(self._export_diagram)
+        self.diagram_fit.clicked.connect(self._fit_diagram); self.diagram_actual.clicked.connect(lambda:self._set_diagram_scale(1.0)); self.diagram_zoom_out.clicked.connect(lambda:self._set_diagram_scale(self.diagram_image.transform().m11()/1.25)); self.diagram_zoom_in.clicked.connect(lambda:self._set_diagram_scale(self.diagram_image.transform().m11()*1.25)); self.diagram_export.clicked.connect(self._export_diagram)
         self.protein_pathways.cellDoubleClicked.connect(self._open_protein_pathway)
         for table,key in ((self.frequency,"Reactome_ID"),(self.enrichment,"Reactome_ID"),(self.hierarchy,"child_pathway_id")):
             table.cellDoubleClicked.connect(lambda row,_column,t=table,k=key:self._open_pathway_record(t,row,k))
@@ -344,7 +351,7 @@ class ReactomePage(QWidget):
 
     def _selection_changed(self) -> None:
         manual = self.target.currentData() == "Manual selection" or self.background.currentData() == "Manual selection"
-        self.manual.setVisible(manual)
+        self.selection_form.setRowVisible(self.manual, manual)
         self.manual_help.setVisible(manual)
 
     def parameters(self) -> dict:
@@ -375,10 +382,10 @@ class ReactomePage(QWidget):
         table.setRowCount(len(frame))
         table.setColumnCount(len(frame.columns))
         table.setHorizontalHeaderLabels([str(column) for column in frame.columns])
-        size_scientific_headers(table)
         for row, values in enumerate(frame.itertuples(index=False, name=None)):
             for column, value in enumerate(values):
                 table.setItem(row, column, scientific_item(value,frame.columns[column]))
+        size_scientific_headers(table)
 
     def _clear_results(self) -> None:
         self.outputs = None
@@ -466,16 +473,19 @@ class ReactomePage(QWidget):
     def _show_diagram(self, reactome_id) -> None:
         path=self.manager.reactome.diagram_path(str(reactome_id)) if reactome_id else None
         self._diagram_pixmap=QPixmap(str(path)) if path else QPixmap(); self.diagram_export.setEnabled(bool(path));self.diagram_open.setEnabled(bool(path))
-        if self._diagram_pixmap.isNull(): self.diagram_image.clear();self.diagram_image.setText("No local diagram is available for this pathway.");self.diagram_status.setText(f"{reactome_id or 'Pathway'}: diagram not available locally.");return
+        if self._diagram_pixmap.isNull(): self.diagram_image.setText("No local diagram is available for this pathway.");self.diagram_status.setText(f"{reactome_id or 'Pathway'}: diagram not available locally.");return
+        self.diagram_image.setPixmap(self._diagram_pixmap)
         self.diagram_status.setText(f"{reactome_id}: local diagram available.");self._fit_diagram()
 
     def _set_diagram_scale(self, scale: float) -> None:
         if self._diagram_pixmap.isNull(): return
-        self._diagram_scale=max(0.1,min(8.0,scale));size=self._diagram_pixmap.size()*self._diagram_scale;self.diagram_image.setPixmap(self._diagram_pixmap.scaled(size,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation));self.diagram_image.resize(self.diagram_image.pixmap().size())
+        self._diagram_scale=max(0.1,min(8.0,scale))
+        self.diagram_image.zoom(self._diagram_scale/self.diagram_image.transform().m11())
 
     def _fit_diagram(self) -> None:
         if self._diagram_pixmap.isNull(): return
-        viewport=self.diagram_scroll.viewport().size();self._set_diagram_scale(min(viewport.width()/self._diagram_pixmap.width(),viewport.height()/self._diagram_pixmap.height()))
+        self.diagram_image.fit()
+        self._diagram_scale = self.diagram_image.transform().m11()
 
     def _export_diagram(self) -> None:
         source=self.manager.reactome.diagram_path(str(self.pathway.currentData()))
@@ -526,16 +536,9 @@ class ReactomePage(QWidget):
         if self.project:
             for run_id in list_reactome_runs(self.project):
                 metadata_path = self.project.root / "analyses" / "Reactome" / "runs" / run_id / "metadata.json"
-                label = run_id
-                try:
-                    import json
-                    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-                    label = (f"{run_id} | {metadata.get('target_definition', 'Unknown target')} | "
-                        f"{metadata.get('background_definition', 'Unknown background')} | "
-                        f"Release {metadata.get('reactome_release', 'Unknown')} | Snapshot {metadata.get('snapshot_id', 'Unknown')}")
-                except (OSError, ValueError):
-                    label = f"{run_id} | Incomplete metadata"
-                self.history.addItem(label, run_id)
+                add_history_run(self.history, run_id, metadata_path, "Reactome",
+                                target_key="target_definition", background_key="background_definition",
+                                method_key="fdr_method")
         if selected:
             index = self.history.findData(selected)
             if index >= 0:

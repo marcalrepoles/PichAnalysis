@@ -51,7 +51,9 @@ run_fixture <- function() {
   metadata <- jsonlite::read_json(file.path(run, "metadata.json"))
   stopifnot(metadata$enrichment_status == "Not applicable", metadata$completion_status == "Complete")
   stopifnot(nrow(read.csv(file.path(run, "frequency", "kegg_pathway_frequency.csv"))) == 1)
-  stopifnot(all(is.na(read.csv(file.path(run, "enrichment", "kegg_pathway_all.csv"))$p_adjust)))
+  enrichment <- read.csv(file.path(run, "enrichment", "kegg_pathway_all.csv"))
+  stopifnot(enrichment$p_value == 1, enrichment$p_adjust == 1, !enrichment$significant)
+  stopifnot(metadata$enrichment_note == "Enrichment is not informative because the target and background are identical.")
   stopifnot(length(list.files(file.path(run, "graphs"), pattern="enrichment")) == 0)
 }
 run_fixture()

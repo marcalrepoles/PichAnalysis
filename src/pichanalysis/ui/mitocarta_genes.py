@@ -3,9 +3,10 @@ import re
 
 import pandas as pd
 from PySide6.QtCore import QSettings, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSplitter, QTableWidget, QVBoxLayout, QWidget,
+    QComboBox, QFormLayout, QGraphicsScene, QGraphicsView, QGroupBox, QLabel, QLineEdit,
+    QPushButton, QSplitter, QTableWidget, QVBoxLayout, QWidget,
 )
 
 from ..core.mitocarta_analysis import mitocarta_target_genes
@@ -18,6 +19,59 @@ REGIONS = (
     ("Inner mitochondrial membrane", {"mim", "inner membrane", "inner mitochondrial membrane"}),
     ("Matrix", {"matrix", "mitochondrial matrix"}),
 )
+
+
+class MitochondrionDiagram(QGraphicsView):
+    region_clicked = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.setScene(QGraphicsScene(self))
+        self.setSceneRect(0, 0, 320, 185)
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setMinimumHeight(135)
+        outer, space, membrane = (QPainterPath() for _ in range(3))
+        outer.addRoundedRect(8, 18, 304, 149, 75, 75)
+        space.addRoundedRect(18, 28, 284, 129, 65, 65)
+        membrane.addRoundedRect(35, 43, 250, 99, 50, 50)
+        matrix = QPainterPath()
+        matrix.moveTo(81, 51)
+        for x in (98, 149, 200):
+            matrix.lineTo(x, 51)
+            matrix.cubicTo(x+10, 51, x+4, 112, x+17, 112)
+            matrix.cubicTo(x+30, 112, x+25, 51, x+36, 51)
+        matrix.lineTo(234, 51)
+        matrix.cubicTo(293, 51, 293, 134, 234, 134)
+        matrix.lineTo(81, 134)
+        matrix.cubicTo(28, 134, 28, 51, 81, 51)
+        matrix.closeSubpath()
+        self.regions = []
+        for index, path in enumerate((outer, space, membrane, matrix)):
+            item = self.scene().addPath(path, QPen(Qt.PenStyle.NoPen))
+            item.setData(0, index)
+            item.setToolTip(REGIONS[index][0])
+            self.regions.append(item)
+        self.highlight(set(), set(), set())
+
+    def highlight(self, selected, documented, available):
+        colors = ("#67538b", "#e3d8f4", "#9974b5", "#f9e7c5")
+        for index, (item, color) in enumerate(zip(self.regions, colors)):
+            item.setBrush(QColor("#d16016" if index in selected else
+                                 "#3ea89f" if index in documented else color))
+            item.setCursor(Qt.CursorShape.PointingHandCursor if index in available
+                           else Qt.CursorShape.ArrowCursor)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def mouseReleaseEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+        if item is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.region_clicked.emit(item.data(0))
+        super().mouseReleaseEvent(event)
 
 
 def documented_genes(outputs):
@@ -78,33 +132,22 @@ class MitoCartaGenes(QWidget):
         self.open_protein = QPushButton("Open in Protein Explorer")
         self.open_protein.setEnabled(False)
         self.open_protein.clicked.connect(self._open_protein)
-        self.regions = []
         schematic = QGroupBox("MitoCarta documented compartments")
         pane = QVBoxLayout(schematic)
-        nested = pane
-        for title, aliases in REGIONS:
-            region = QGroupBox()
-            nested.addWidget(region)
-            nested = QVBoxLayout(region)
-            button = QPushButton(title)
-            button.clicked.connect(lambda _=False, values=aliases: self._select_region(values))
-            self.regions.append((button, aliases))
-            nested.addWidget(button)
+        self.diagram = MitochondrionDiagram()
+        self.diagram.region_clicked.connect(lambda index: self._select_region(REGIONS[index][1]))
+        pane.addWidget(self.diagram, 1)
         self.unplaced = QLabel("Generic and unknown categories are listed separately in the filter.")
         self.unplaced.setWordWrap(True)
         pane.addWidget(self.unplaced)
         note = QLabel("Reference annotations only. This schematic does not show experimental localization.")
         note.setWordWrap(True)
         pane.addWidget(note)
-        pane.addStretch()
         layout = QVBoxLayout(self)
         layout.addLayout(filters)
         body = QSplitter(Qt.Orientation.Horizontal)
         body.addWidget(self.table)
-        diagram = QScrollArea()
-        diagram.setWidgetResizable(True)
-        diagram.setWidget(schematic)
-        body.addWidget(diagram)
+        body.addWidget(schematic)
         body.setStretchFactor(0, 3)
         body.setStretchFactor(1, 1)
         layout.addWidget(body, 1)
@@ -114,6 +157,8 @@ class MitoCartaGenes(QWidget):
         self.compartment.currentIndexChanged.connect(self._select_compartment)
         self.pathway.currentIndexChanged.connect(self.refresh)
         self.table.currentCellChanged.connect(self._select_gene)
+        self.table.cellDoubleClicked.connect(lambda row, column: self._open_protein())
+        self._select_gene()
         for combo,name in ((self.compartment,"compartment"),(self.pathway,"pathway")):
             combo.activated.connect(lambda _index,c=combo,n=name:self._save_filter(c,n))
 
@@ -151,6 +196,8 @@ class MitoCartaGenes(QWidget):
         if len(matches) == 1:
             self.compartment.setCurrentIndex(matches[0])
             self._save_filter(self.compartment,"compartment")
+        elif matches:
+            self.compartment.showPopup()
 
     def _select_compartment(self):
         if self.compartment.currentData():
@@ -185,17 +232,21 @@ class MitoCartaGenes(QWidget):
         documented = {self._normalized(value) for value in locations}
         source_categories = {value for item in self.records for value in item["Subcompartments"]}
         available = {self._normalized(value) for value in source_categories}
-        for (button, aliases), (title, _) in zip(self.regions, REGIONS):
-            button.setText(f"✓ {title}" if aliases & documented else title)
-            button.setEnabled(len(aliases & available) == 1)
+        active = self._normalized(self.compartment.currentData() or "")
+        self.diagram.highlight(
+            {i for i, (_, aliases) in enumerate(REGIONS) if active in aliases},
+            {i for i, (_, aliases) in enumerate(REGIONS) if aliases & documented},
+            {i for i, (_, aliases) in enumerate(REGIONS) if aliases & available},
+        )
         anatomical = set().union(*(aliases for _, aliases in REGIONS))
         other = sorted(value for value in source_categories if self._normalized(value) not in anatomical)
         self.unplaced.setText("Other documented categories: " + ", ".join(other) if other else
                               "No generic or unknown category is recorded in this run.")
         self.details.setText(f"{record['Gene symbol']} | {', '.join(locations) or 'No compartment recorded in this run'}"
-                             if record else "Select a gene.")
-        if record:
-            self.selected.emit(record["key"])
+                             if record else "")
+        self.details.setVisible(record is not None)
+        self.open_protein.setVisible(record is not None)
+        self.selected.emit(record["key"] if record else "")
 
     def _open_protein(self):
         index = self.table.currentRow()

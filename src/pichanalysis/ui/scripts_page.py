@@ -1,5 +1,6 @@
 """Browse and manage default, project custom, and historical R scripts."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_file
 
 import shutil
@@ -44,7 +45,7 @@ class ScriptsPage(QWidget):
             ("Use default for next analysis", self.use_default))
         self.buttons = {}
         for group in (actions[:5], actions[5:9], actions[9:]):
-            row = QHBoxLayout()
+            row = ActionBar()
             for name, callback in group:
                 button = QPushButton(name); button.clicked.connect(callback)
                 self.buttons[name] = button; row.addWidget(button)

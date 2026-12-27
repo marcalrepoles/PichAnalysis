@@ -1,5 +1,6 @@
 """Offline mtDNA Evidence analysis UI; all scientific values come from persisted R runs."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .figure_preview import FigurePreview
 from .dialog_folders import remembered_save
 
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
     QProgressBar, QPushButton, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget)
 
-from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
+from .analysis_layout import DatabaseDescription, compact_database_details, frozen_enrichment_note, scrollable_configuration
 from ..core.mtdna_analysis import (MtdnaParameters, list_mtdna_runs, map_mtdna_experiment,
     read_mtdna_outputs, run_mtdna_analysis)
 
@@ -79,8 +80,9 @@ class MtdnaPage(QWidget):
         self.progress = QProgressBar(); self.progress.setRange(0,0); self.progress.hide()
         self.running_text = QLabel()
         config = QWidget(); config_layout = QVBoxLayout(config)
+        self.manual_label = QLabel("Manual target selection")
         for widget in (QLabel("1. Database"),self.database,self.open_database,
-            QLabel("2. Target set"),self.target,QLabel("Manual target selection"),self.manual,
+            QLabel("2. Target set"),self.target,self.manual_label,self.manual,
             self.presence_help,QLabel("3. Background"),self.background,self.background_manual,
             self.background_help,QLabel("4. Analysis settings"),self.advanced,
             QLabel("Evidence related to mtDNA does not by itself establish direct mtDNA binding."),
@@ -113,7 +115,7 @@ class MtdnaPage(QWidget):
         self.export_graph = QPushButton("Export graph...")
         self.export_evidence = QPushButton("Export selected entity evidence...")
         self.open_results = QPushButton("Open mtDNA results folder")
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for button in (self.export_table,self.export_workbook,self.export_graph,self.export_evidence,self.open_results):
             actions.addWidget(button)
         outer = QVBoxLayout(self); outer.addWidget(QLabel("mtDNA Evidence — Homo sapiens"))
@@ -135,6 +137,7 @@ class MtdnaPage(QWidget):
         self.export_graph.clicked.connect(self._export_graph)
         self.export_evidence.clicked.connect(self._export_evidence)
         self.open_results.clicked.connect(self._open_results)
+        self._selection_changed()
 
     @staticmethod
     def _page(*widgets):
@@ -201,7 +204,9 @@ class MtdnaPage(QWidget):
             minimum_overlap=self.minimum_overlap.value(),fdr_cutoff=self.fdr.value(),top_n=self.top_n.value())
 
     def _selection_changed(self):
-        self.manual.setVisible(self.target.currentData()=="Manual selection")
+        manual = self.target.currentData()=="Manual selection"
+        self.manual_label.setVisible(manual)
+        self.manual.setVisible(manual)
         self.background_manual.setVisible(self.background.currentData()=="Manual selection")
 
     def set_running(self,running):
@@ -213,8 +218,9 @@ class MtdnaPage(QWidget):
         self.outputs=outputs;self._frames=outputs["tables"]
         for key,table in self.tables.items():self._fill(table,self._frames[key])
         self._filter_enrichment();self._filter_entities()
-        self.enrichment_status.setText("No mtDNA evidence categories met the selected FDR threshold." if
-            self._frames["enrichment_significant"].empty else "Category enrichment is relative to the remaining experimental background.")
+        note = frozen_enrichment_note(outputs["run_root"] / "inputs", "entity_key")
+        self.enrichment_status.setText(note or ("No mtDNA evidence categories met the selected FDR threshold." if
+            self._frames["enrichment_significant"].empty else "Category enrichment is relative to the remaining experimental background."))
         self.graph_choice.blockSignals(True);self.graph_choice.clear()
         for path in outputs["plots"]:self.graph_choice.addItem(path.stem,path)
         self.graph_choice.blockSignals(False);self._show_graph()

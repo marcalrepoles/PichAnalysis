@@ -1,5 +1,6 @@
 """Project-scoped, local-only multi-source Pathway Explorer."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
 from .scientific_table import scientific_item, size_scientific_headers
 from pathlib import Path
@@ -39,6 +40,7 @@ class PathwayGraphicsView(QGraphicsView):
     def __init__(self):
         super().__init__();self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag);self.setRenderHints(self.renderHints())
         self._scene=QGraphicsScene(self);self.setScene(self._scene);self._rectangles={};self._model=None;self._overlay_items=[]
+        self._fitting = True
     def show_model(self,model:PathwayModel):
         self._scene.clear();self._rectangles={};self._overlay_items=[];self._model=model
         native=model.reference.source=="Reactome" and bool(model.provenance.get("interactive_resources"))
@@ -71,10 +73,23 @@ class PathwayGraphicsView(QGraphicsView):
             item.setSelected(key==graphic_id);item.setPen(QPen(QColor("#ff1744") if key==graphic_id else QColor(0,0,0,0),3))
         item=self._rectangles.get(graphic_id)
         if item:self.centerOn(item)
-    def zoom(self,factor):self.scale(factor,factor)
+    def zoom(self,factor):
+        self._fitting = False
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scale(factor,factor)
     def fit(self):
+        self._fitting = True
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         if not self._scene.sceneRect().isEmpty():self.fitInView(self._scene.sceneRect(),Qt.AspectRatioMode.KeepAspectRatio)
-    def reset_view(self):self.resetTransform()
+    def reset_view(self):
+        self.zoom(1)
+        self.resetTransform()
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if self._fitting:
+            self.fit()
     def clear_overlay(self):
         for item in self._overlay_items:self._scene.removeItem(item)
         self._overlay_items=[]
@@ -123,9 +138,10 @@ class PathwayCard(QWidget):
         super().__init__(parent);self.model=model
         layout=QVBoxLayout(self);heading=QLabel(f"<h2>{model.title}</h2><p>{model.reference.pathway_id} · {model.reference.organism_code or 'Reference map'} · snapshot {model.reference.snapshot_id}</p>")
         heading.setWordWrap(True);layout.addWidget(heading)
-        controls=QHBoxLayout();self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.fit=QPushButton("Fit to View");self.reset=QPushButton("Reset View");self.overlay_enabled=QCheckBox("Experimental overlay");self.overlay_enabled.setChecked(True);self.opacity=QSlider(Qt.Orientation.Horizontal);self.opacity.setRange(10,100);self.opacity.setValue(65);self.export_overlay_button=QPushButton("Export overlay…");self.legend=QLabel("No experimental overlay")
-        for button in (self.zoom_in,self.zoom_out,self.fit,self.reset,self.overlay_enabled,self.opacity,self.export_overlay_button):controls.addWidget(button)
-        controls.addStretch();layout.addLayout(controls);layout.addWidget(self.legend)
+        controls=ActionBar();self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.fit=QPushButton("Fit to View");self.reset=QPushButton("Actual Size");self.overlay_enabled=QCheckBox("Experimental overlay");self.overlay_enabled.setChecked(True);self.opacity=QSlider(Qt.Orientation.Horizontal);self.opacity.setRange(10,100);self.opacity.setValue(65);self.export_overlay_button=QPushButton("Export overlay…");self.legend=QLabel("No experimental overlay")
+        self.mode=QComboBox();self.mode.addItems(["Split-node comparison","Side-by-side comparison"])
+        for button in (self.zoom_in,self.zoom_out,self.fit,self.reset,self.mode,self.overlay_enabled,self.opacity,self.export_overlay_button):controls.addWidget(button)
+        layout.addLayout(controls);layout.addWidget(self.legend)
         splitter=QSplitter();self.diagram_panel=QSplitter();self.view=PathwayGraphicsView();self.comparison_view=PathwayGraphicsView();self.diagram_panel.addWidget(self.view);self.diagram_panel.addWidget(self.comparison_view);self.comparison_view.hide();splitter.addWidget(self.diagram_panel)
         panels=QTabWidget();self.info=QLabel();self.info.setWordWrap(True);self.component_page=QWidget();component_layout=QVBoxLayout(self.component_page);self.component_filter=QLineEdit();self.component_filter.setPlaceholderText("Filter documented components");self.open_protein=QPushButton("Open selected protein in Protein Explorer");self.components=QTableWidget();self.components.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection);component_layout.addWidget(self.component_filter);component_layout.addWidget(self.open_protein);component_layout.addWidget(self.components);self.details=QLabel("Select a component or graphical element.");self.details.setWordWrap(True);self.relations=QTableWidget();self.reactions=QTableWidget();self.hierarchy=QTableWidget()
         panels.addTab(self.info,"Pathway Information");panels.addTab(self.component_page,"Components");panels.addTab(self.hierarchy,"Hierarchy");panels.addTab(self.relations,"Relations");panels.addTab(self.reactions,"Reactions");panels.addTab(self.details,"Selected Entity");splitter.addWidget(panels);splitter.setStretchFactor(0,3);splitter.setStretchFactor(1,2);layout.addWidget(splitter)
@@ -134,7 +150,6 @@ class PathwayCard(QWidget):
         if pathway_opener:self.hierarchy.cellDoubleClicked.connect(lambda row,_:pathway_opener(PathwayRef(model.reference.source,self.hierarchy.item(row,1).text(),model.reference.organism_code,model.reference.tax_id,model.reference.snapshot_id,model.reference.project_context,model.reference.experimental_context)))
         if protein_opener:self.open_protein.clicked.connect(lambda:protein_opener(self.model,self.components.item(self.components.currentRow(),0).data(Qt.ItemDataRole.UserRole)) if self.components.currentRow()>=0 else None)
         else:self.open_protein.setEnabled(False)
-        self.mode=QComboBox();self.mode.addItems(["Split-node comparison","Side-by-side comparison"]);controls.insertWidget(4,self.mode)
         self.layers=[];self.overlay_enabled.toggled.connect(self._apply_layers);self.opacity.valueChanged.connect(self._apply_layers);self.mode.currentIndexChanged.connect(self._apply_layers);self.export_overlay_button.clicked.connect(self._export_overlay)
     def set_layers(self,layers):
         self.layers=list(layers)
@@ -207,9 +222,9 @@ class PathwayExplorerPage(QWidget):
     protein_requested=Signal(object)
     def __init__(self,database_manager,parent=None):
         super().__init__(parent);self.manager=database_manager;self.project=None;self.repository=None;self.repositories={};self._workers={};self._cards={};self._refs={};self._history=[];self._history_index=-1;self._restoring=False;self._requested_key=""
-        layout=QVBoxLayout(self);bar=QHBoxLayout();self.back=QPushButton("Back");self.forward=QPushButton("Forward");self.query=QLineEdit();self.query.setPlaceholderText("Pathway identifier, name, category, gene or protein");self.source=QComboBox();self.source.addItem("All Sources","");self.source.addItem("KEGG","KEGG");self.source.addItem("Reactome","Reactome");self.organism=QComboBox();self.category=QLineEdit();self.category.setPlaceholderText("Category or parent pathway filter");self.exact=QComboBox();self.exact.addItem("Exact and partial matches",False);self.exact.addItem("Exact matches",True);self.search_button=QPushButton("Search");self.open_button=QPushButton("Open Selected Pathway")
+        layout=QVBoxLayout(self);bar=ActionBar();self.back=QPushButton("Back");self.forward=QPushButton("Forward");self.query=QLineEdit();self.query.setPlaceholderText("Pathway identifier, name, category, gene or protein");self.source=QComboBox();self.source.addItem("All Sources","");self.source.addItem("KEGG","KEGG");self.source.addItem("Reactome","Reactome");self.organism=QComboBox();self.category=QLineEdit();self.category.setPlaceholderText("Category or parent pathway filter");self.exact=QComboBox();self.exact.addItem("Exact and partial matches",False);self.exact.addItem("Exact matches",True);self.search_button=QPushButton("Search");self.open_button=QPushButton("Open Selected Pathway")
         for widget in (self.back,self.forward,self.query,self.source,self.organism,self.category,self.exact,self.search_button,self.open_button):bar.addWidget(widget)
-        layout.addLayout(bar);overlay=QHBoxLayout();self.layer_type=QComboBox();self.layer_type.addItems(LAYER_TYPES);self.overlay_table=QComboBox();self.overlay_apply=QPushButton("Apply frozen overlay");self.overlay_clear=QPushButton("Clear overlays");self.overlay_context=QLabel("Select a frozen result table.");self.overlay_context.setWordWrap(True)
+        layout.addLayout(bar);overlay=ActionBar();self.layer_type=QComboBox();self.layer_type.addItems(LAYER_TYPES);self.overlay_table=QComboBox();self.overlay_apply=QPushButton("Apply frozen overlay");self.overlay_clear=QPushButton("Clear overlays");self.overlay_context=QLabel("Select a frozen result table.");self.overlay_context.setWordWrap(True)
         for widget in (QLabel("Overlay"),self.layer_type,self.overlay_table,self.overlay_apply,self.overlay_clear,self.overlay_context):overlay.addWidget(widget)
         layout.addLayout(overlay);self.status=QLabel();self.status.setWordWrap(True);layout.addWidget(self.status)
         self.results=QTableWidget()
@@ -218,7 +233,7 @@ class PathwayExplorerPage(QWidget):
         splitter.addWidget(self.results);splitter.addWidget(self.cards)
         splitter.setStretchFactor(0,1);splitter.setStretchFactor(1,4)
         layout.addWidget(splitter,1)
-        tools=QHBoxLayout()
+        tools=ActionBar()
         acquire=QPushButton("Acquire missing resources for this pathway…")
         acquire.clicked.connect(self._acquire_selected)
         expand=QPushButton("Expand diagram area")

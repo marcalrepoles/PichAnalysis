@@ -13,7 +13,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog, QInputDialog, QListWidget, QMainWindow, QMessageBox,
-    QStackedWidget, QHBoxLayout, QWidget,
+    QScrollArea, QStackedWidget, QHBoxLayout, QWidget,
 )
 
 from ..core.column_mapping import load_mapping, save_mapping, validate_mapping
@@ -85,6 +85,7 @@ class MainWindow(QMainWindow):
         self.project_page = ProjectPage()
         self.data_page = DataPage()
         self.database_manager_page = DatabaseManagerPage()
+        self.database_manager_page.setProperty("preserveTableLayout", True)
         self.analyses_page = AnalysesPage(self.database_manager_page.manager)
         self.report_page = ConsolidatedReportPage()
         self.protein_explorer_page = ProteinExplorerPage(self.database_manager_page.manager)
@@ -103,7 +104,14 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         for page in (self.project_page, self.data_page, self.analyses_page, self.database_manager_page,
                      self.protein_explorer_page, self.pathway_explorer_page, self.interaction_network_page, self.scientific_results_page, self.report_page, self.scripts_page):
-            self.pages.addWidget(page)
+            if page is self.database_manager_page:
+                self.pages.addWidget(page)
+                continue
+            viewport = QScrollArea()
+            viewport.setFrameShape(QScrollArea.Shape.NoFrame)
+            viewport.setWidgetResizable(True)
+            viewport.setWidget(page)
+            self.pages.addWidget(viewport)
         container = QWidget()
         layout = QHBoxLayout(container)
         layout.addWidget(self.navigation)

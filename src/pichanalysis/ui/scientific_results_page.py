@@ -1,5 +1,6 @@
 from pathlib import Path
 import pandas as pd
+from .compact_controls import ActionBar
 from PySide6.QtCore import Qt,QThread,Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
@@ -32,7 +33,7 @@ class ScientificResultsPage(QWidget):
         bar=QHBoxLayout();self.module=QComboBox();self.module.addItem("All analyses","");self.query=QLineEdit();self.query.setPlaceholderText("Filter project results, runs, figures or tables");self.refresh=QPushButton("Refresh frozen results")
         for item in (self.module,self.query,self.refresh):bar.addWidget(item)
         self.figures_table=QTableWidget();self.results_table=QTableWidget();tabs=QTabWidget();tabs.addTab(self.figures_table,"Scientific Figures");tabs.addTab(self.results_table,"Integrated Results")
-        actions=QHBoxLayout();self.open=QPushButton("Open selected artifact");self.export=QPushButton("Export selected figure and data…");actions.addWidget(self.open);actions.addWidget(self.export)
+        actions = ActionBar();self.open=QPushButton("Open selected artifact");self.export=QPushButton("Export selected figure and data…");actions.addWidget(self.open);actions.addWidget(self.export)
         self.status=QLabel("Open a project.");self.status.setWordWrap(True);layout=QVBoxLayout(self);layout.addLayout(bar);layout.addWidget(tabs,1);layout.addLayout(actions);layout.addWidget(self.status)
         self.regenerate=QPushButton("Regenerate figures…")
         self.worker=None

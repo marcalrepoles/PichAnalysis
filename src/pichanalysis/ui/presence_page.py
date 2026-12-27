@@ -1,5 +1,8 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .figure_preview import FigurePreview
+from .analysis_layout import scrollable_configuration
+from .scientific_table import size_scientific_headers
 
 from collections import Counter
 from pathlib import Path
@@ -30,6 +33,7 @@ class PresencePage(QWidget):
         super().__init__()
         self.project: Project | None = None
         self.outputs: PresenceOutputs | None = None
+        self._running = False
         self.quant_type = QComboBox()
         self.conditions = QListWidget()
         self.conditions.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
@@ -37,9 +41,11 @@ class PresencePage(QWidget):
         self.zero_missing.setChecked(True)
         self.threshold = QDoubleSpinBox(); self.threshold.setRange(-1e15,1e15); self.threshold.setDecimals(6)
         self.rule_mode = QComboBox(); self.rule_mode.addItem("Minimum number of replicates","count"); self.rule_mode.addItem("Minimum fraction of replicates","fraction")
-        self.rule_value = QDoubleSpinBox(); self.rule_value.setRange(.01,1e6); self.rule_value.setDecimals(3)
+        self.rule_value = QDoubleSpinBox(); self.rule_value.setRange(1,1e6); self.rule_value.setDecimals(0)
         self.predominant = QCheckBox("Calculate predominant exploratory category"); self.predominant.setChecked(True)
         self.column_table = QTableWidget(0,4); self.column_table.setHorizontalHeaderLabels(["Column","Condition","Replicate","Type"])
+        self.column_table.setMinimumHeight(200)
+        self.conditions.setMaximumHeight(120)
         self.method = QPlainTextEdit(); self.method.setReadOnly(True); self.method.setMaximumHeight(120)
         self.readiness = QLabel("Open a project."); self.readiness.setWordWrap(True)
         self.run_button = QPushButton("Run analysis"); self.run_button.setEnabled(False)
@@ -57,13 +63,13 @@ class PresencePage(QWidget):
         self.detail=QPlainTextEdit(); self.detail.setReadOnly(True)
         results=QWidget(); results_layout=QVBoxLayout(results); results_layout.addWidget(self.summary); results_layout.addWidget(self.filter)
         results_layout.addWidget(self.table,1); results_layout.addWidget(self.detail)
-        actions=QHBoxLayout(); self.export_table=QPushButton("Export current table..."); self.export_workbook=QPushButton("Export workbook...")
+        actions = ActionBar(); self.export_table=QPushButton("Export current table..."); self.export_workbook=QPushButton("Export workbook...")
         actions.addWidget(self.export_table); actions.addWidget(self.export_workbook); results_layout.addLayout(actions)
         self.graph_picker=QComboBox(); self.graph_image=FigurePreview("No graph available.")
         self.export_graph=QPushButton("Export graph..."); self.open_graphs=QPushButton("Open graphs folder")
         graphs=QWidget(); graph_layout=QVBoxLayout(graphs); graph_layout.addWidget(self.graph_picker); graph_layout.addWidget(self.graph_image,1)
-        graph_actions=QHBoxLayout(); graph_actions.addWidget(self.export_graph); graph_actions.addWidget(self.open_graphs); graph_layout.addLayout(graph_actions)
-        tabs=QTabWidget(); tabs.addTab(config,"Configuration"); tabs.addTab(results,"Results"); tabs.addTab(graphs,"Graphs")
+        graph_actions = ActionBar(); graph_actions.addWidget(self.export_graph); graph_actions.addWidget(self.open_graphs); graph_layout.addLayout(graph_actions)
+        tabs=QTabWidget(); tabs.addTab(scrollable_configuration(config,self.run_button),"Configuration"); tabs.addTab(results,"Results"); tabs.addTab(graphs,"Graphs")
         layout=QVBoxLayout(self); layout.addWidget(tabs)
         self.quant_type.currentIndexChanged.connect(self._refresh_configuration)
         self.conditions.itemSelectionChanged.connect(self._refresh_method)
@@ -85,38 +91,57 @@ class PresencePage(QWidget):
 
     def _refresh_configuration(self) -> None:
         self.conditions.clear(); self.column_table.setRowCount(0)
-        if not self.project or not self.quant_type.currentText(): self.run_button.setEnabled(False); return
+        if not self.project or not self.quant_type.currentText():
+            self._refresh_method()
+            return
         kind=self.quant_type.currentText(); columns=[x for x in quantitative_columns(self.project) if x["quantification_type"]==kind]
+        self.conditions.blockSignals(True)
         for condition,count in replicate_counts(self.project,kind).items():
-            item=QListWidgetItem(f"{condition} — {count} replicate(s)"); item.setData(Qt.ItemDataRole.UserRole,condition); item.setSelected(True); self.conditions.addItem(item)
+            item=QListWidgetItem(f"{condition} — {count} replicate(s)")
+            item.setData(Qt.ItemDataRole.UserRole,condition)
+            self.conditions.addItem(item)
+            item.setSelected(True)
+        self.conditions.blockSignals(False)
         self.column_table.setRowCount(len(columns))
         for row,item in enumerate(columns):
             for col,key in enumerate(("column","condition","replicate","quantification_type")): self.column_table.setItem(row,col,QTableWidgetItem(item[key]))
+        size_scientific_headers(self.column_table)
         self.rule_value.setValue(float(suggested_minimum(self.project,kind))); self._refresh_method()
 
     def _rule_changed(self) -> None:
-        fraction=self.rule_mode.currentData()=="fraction"; self.rule_value.setMaximum(1 if fraction else 1e6)
-        if fraction and self.rule_value.value()>1: self.rule_value.setValue(.5)
+        fraction=self.rule_mode.currentData()=="fraction"
+        previous=self.rule_value.value()
+        self.rule_value.setDecimals(3 if fraction else 0)
+        self.rule_value.setRange(.01,1) if fraction else self.rule_value.setRange(1,1e6)
+        if fraction and previous>1: self.rule_value.setValue(.5)
         self._refresh_method()
 
     def selected_conditions(self) -> list[str]:
         return [item.data(Qt.ItemDataRole.UserRole) for item in self.conditions.selectedItems()]
 
     def _refresh_method(self) -> None:
-        if not self.project: return
         kind=self.quant_type.currentText(); state=presence_readiness(self.project,kind or None); selected=self.selected_conditions()
-        counts=replicate_counts(self.project,kind) if kind else {}; description="; ".join(f"{c}: {counts[c]} replicate(s)" for c in selected)
+        counts=replicate_counts(self.project,kind) if self.project and kind else {}; description="; ".join(f"{c}: {counts[c]} replicate(s)" for c in selected)
         rule=(f"at least {self.rule_value.value():g} replicate(s)" if self.rule_mode.currentData()=="count" else f"minimum fraction {self.rule_value.value():g}")
         zero="Zero will be treated as absence." if self.zero_missing.isChecked() else "Zero may be considered detected at a zero threshold."
         self.method.setPlainText(f"{description}\nDetected when the value meets the threshold {self.threshold.value():g}. {zero}\nReproducible when detected in {rule}. Specific requires complete absence in the opposite condition.")
-        self.readiness.setText(state.reason); self.run_button.setEnabled(state.ready and bool(selected))
+        reason = state.reason
+        if self._running:
+            reason = "Presence/absence analysis is running."
+        elif state.ready and not selected:
+            reason = "Select at least one condition." if kind else "Select a quantification type."
+        self.readiness.setText(reason)
+        self.run_button.setEnabled(state.ready and bool(selected) and not self._running)
 
     def _emit_run(self) -> None:
         self.run_requested.emit({"quantification_type":self.quant_type.currentText(),"selected_conditions":self.selected_conditions(),
             "zero_is_missing":self.zero_missing.isChecked(),"threshold":self.threshold.value(),"rule_mode":self.rule_mode.currentData(),
             "rule_value":self.rule_value.value(),"predominant":self.predominant.isChecked()})
 
-    def set_running(self,running:bool) -> None: self.progress.setVisible(running); self.run_button.setEnabled(not running)
+    def set_running(self,running:bool) -> None:
+        self._running=running
+        self.progress.setVisible(running)
+        self._refresh_method()
 
     def show_outputs(self,outputs:PresenceOutputs) -> None:
         self.outputs=outputs; counts=outputs.metadata.get("classification_counts",{})

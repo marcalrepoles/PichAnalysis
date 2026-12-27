@@ -69,7 +69,7 @@ enrichment_applicable <- length(target_entities) > 0L && length(setdiff(backgrou
 enrichment_note <- if (!length(target_entities)) {
   "No mapped target entities are available in the background."
 } else if (!enrichment_applicable) {
-  "The target set is identical to the background. Frequency results are available, but enrichment is not informative for this configuration."
+  "Enrichment is not informative because the target and background are identical."
 } else NULL
 
 frequency <- reactome_frequency(membership, target_entities)
@@ -141,15 +141,19 @@ if (nrow(frequency)) {
 save_plot(plot, "reactome_frequency")
 
 display <- if (nrow(significant)) head(significant, top_n) else head(enrichment, top_n)
-plot_title <- if (nrow(significant)) "Reactome pathway enrichment" else "Reactome pathways — exploratory display without significance cutoff"
+plot_title <- "Reactome pathway enrichment"
+plot_subtitle <- if (nrow(significant)) NULL else "Exploratory display without a significance cutoff"
+wrap_pathway <- function(labels) vapply(labels, function(label) paste(strwrap(label, width=42), collapse="\n"), character(1))
 if (nrow(display)) {
   dot <- ggplot2::ggplot(display, ggplot2::aes(GeneRatio, stats::reorder(Pathway, GeneRatio), size=Target_count, color=FDR)) +
     ggplot2::geom_point() + ggplot2::scale_color_continuous(limits=c(0, 1), guide=ggplot2::guide_legend(order=1)) +
-    ggplot2::labs(title=plot_title, x="GeneRatio", y="Pathway", color="FDR (BH)") + ggplot2::theme_minimal()
+    ggplot2::scale_y_discrete(labels=wrap_pathway) +
+    ggplot2::labs(title=plot_title, subtitle=plot_subtitle, x="GeneRatio", y="Pathway", color="FDR (BH)") + ggplot2::theme_minimal()
   display$FDR_score <- -log10(pmax(display$FDR, .Machine$double.xmin))
   bar <- ggplot2::ggplot(display, ggplot2::aes(stats::reorder(Pathway, FDR_score), FDR_score)) +
     ggplot2::geom_col(fill="#7C3AED") + ggplot2::coord_flip() +
-    ggplot2::labs(title=plot_title, x="Pathway", y="-log10(FDR)") + ggplot2::theme_minimal()
+    ggplot2::scale_x_discrete(labels=wrap_pathway) +
+    ggplot2::labs(title=plot_title, subtitle=plot_subtitle, x="Pathway", y="-log10(FDR)") + ggplot2::theme_minimal()
 } else {
   dot <- empty_plot(plot_title, "No pathways passed the minimum overlap")
   bar <- empty_plot(plot_title, "No pathways passed the minimum overlap")

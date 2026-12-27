@@ -1,9 +1,60 @@
 """Shared compact layout for analysis configuration tabs."""
+import csv
+import json
+from datetime import datetime
 from html import escape
 
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 from ..core.resources import analysis_graphs
+
+
+IDENTICAL_ENRICHMENT_SETS = "Enrichment is not informative because the target and background are identical."
+
+
+def add_history_run(combo, run_id, metadata_path, analysis, *, target_key, background_key, method_key):
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            metadata = {}
+    except (OSError, ValueError):
+        metadata = {}
+    timestamp = metadata.get("created_at") or metadata.get("started_at") or metadata.get("finished_at")
+    if timestamp:
+        date = str(timestamp).replace("T", " ")[:16]
+    else:
+        try:
+            date = datetime.strptime(run_id, "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            date = "Unknown date"
+    label = [date, analysis]
+    if target := metadata.get(target_key):
+        label.append(str(target))
+    if background := metadata.get(background_key):
+        label.append(f"Background: {background}")
+    if method := metadata.get(method_key):
+        label.append(str(method))
+    combo.addItem(" | ".join(label), run_id)
+    details = [f"Run ID: {run_id}"]
+    if timestamp:
+        details.append(f"Timestamp: {timestamp}")
+    details += [f"{key}: {metadata[key]}" for key in
+                (target_key, background_key, method_key, "snapshot_id", "snapshot_manifest_sha256")
+                if key in metadata]
+    combo.setItemData(combo.count()-1, "\n".join(details), Qt.ItemDataRole.ToolTipRole)
+
+
+def frozen_enrichment_note(folder, column, *, suffix=""):
+    """Require both resolved, run-scoped identity lists before reporting equality."""
+    sets = []
+    try:
+        for name in ("target", "background"):
+            with (folder / f"{name}{suffix}.csv").open(encoding="utf-8-sig", newline="") as file:
+                rows = csv.DictReader(file)
+                sets.append({row[column] for row in rows if row[column]})
+    except (OSError, KeyError, UnicodeError, csv.Error):
+        return ""
+    return IDENTICAL_ENRICHMENT_SETS if sets[0] and sets[0] == sets[1] else ""
 
 
 class DatabaseDescription(QLabel):

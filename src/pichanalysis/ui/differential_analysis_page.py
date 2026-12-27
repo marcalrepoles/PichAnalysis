@@ -1,5 +1,7 @@
 """Two-stage, offline Differential Analysis interface over frozen R artifacts."""
 from __future__ import annotations
+from .compact_controls import ActionBar
+from .scientific_table import scientific_item, size_scientific_headers
 from .analysis_layout import scrollable_configuration
 from .dialog_folders import remembered_save
 
@@ -102,10 +104,11 @@ class DifferentialAnalysisPage(QWidget):
         for row, values in enumerate(frame.to_dict("records")):
             for column, (_, key) in enumerate(fields):
                 value = str(values.get(key, ""))
-                item = QTableWidgetItem(value if value and value.lower() not in ("nan", "na") else "NA")
+                item = scientific_item(value if value and value.lower() not in ("nan", "na") else "NA", key)
                 item.setData(Qt.ItemDataRole.UserRole, str(values.get("feature_id", "")))
                 item.setData(Qt.ItemDataRole.UserRole + 1, str(values.get("source_row", "")))
                 table.setItem(row, column, item)
+        size_scientific_headers(table)
         table.setSortingEnabled(True)
 
     def _build_preparation(self):
@@ -319,14 +322,14 @@ class DifferentialAnalysisPage(QWidget):
         self.graph_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.graph_scroll = QScrollArea(); self.graph_scroll.setWidgetResizable(True); self.graph_scroll.setWidget(self.graph_label)
         graphs_layout.addWidget(self.graph_choice); graphs_layout.addWidget(self.graph_scroll)
-        controls = QHBoxLayout()
+        controls = ActionBar()
         for label, callback in (("Previous", lambda: self.graph_choice.setCurrentIndex(max(0, self.graph_choice.currentIndex()-1))),
             ("Next", lambda: self.graph_choice.setCurrentIndex(min(self.graph_choice.count()-1, self.graph_choice.currentIndex()+1))),
             ("Fit", lambda: self._set_fit(True)), ("Actual size", lambda: self._set_fit(False))):
             button = QPushButton(label); button.clicked.connect(callback); controls.addWidget(button)
         graphs_layout.addLayout(controls); self.result_tabs.addTab(graphs, "Graphs")
         self.history_table = QTableWidget(); self.result_tabs.addTab(self.history_table, "History")
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for label, method in (("Export current table...", self._export_table),
             ("Export workbook...", self._export_workbook), ("Export graph...", self._export_graph),
             ("Export selected feature details...", self._export_feature),
@@ -557,13 +560,18 @@ class DifferentialAnalysisPage(QWidget):
                 root = Path(self.project.root) / "analyses/Differential/Preparation/runs" / run_id
                 try:
                     meta = json.loads((root / "input/parameters.json").read_text(encoding="utf-8"))
-                    summary = f"{meta.get('created_at','')} | {meta.get('condition_A','')} vs {meta.get('condition_B','')} | {meta.get('transformation','')} | {meta.get('normalization','')} | {meta.get('imputation_method','')} | {run_id}"
+                    date = str(meta.get("created_at") or "Unknown date").replace("T", " ")[:16]
+                    summary = f"{date} | {meta.get('condition_A','')} vs {meta.get('condition_B','')} | {meta.get('transformation','')} | {meta.get('normalization','')}"
+                    details = f"{meta.get('created_at','')} | {summary} | {run_id}"
                 except (OSError, ValueError):
-                    summary = run_id
+                    summary = "Date and conditions unavailable"
+                    details = run_id
                 label = summary if run_id in ready else f"Incomplete preparation run | {summary}"
                 self.prep_history.addItem(label, run_id)
+                self.prep_history.setItemData(self.prep_history.count()-1, details, Qt.ItemDataRole.ToolTipRole)
                 if run_id in ready:
                     self.parent_choice.addItem(summary, run_id)
+                    self.parent_choice.setItemData(self.parent_choice.count()-1, details, Qt.ItemDataRole.ToolTipRole)
         self.prep_history.blockSignals(False); self.parent_choice.blockSignals(False)
         if selected:
             index = self.prep_history.findData(selected)
@@ -644,14 +652,19 @@ class DifferentialAnalysisPage(QWidget):
                 root = Path(self.project.root) / "analyses/Differential/Statistics/runs" / run_id
                 try:
                     meta = json.loads((root / "input/parameters.json").read_text(encoding="utf-8"))
-                    label = f"{meta.get('created_at','')} | {meta.get('condition_A','')} vs {meta.get('condition_B','')} | {meta.get('statistical_method','limma')} | {meta.get('parent_preparation_run_id','')} | {meta.get('prepared_scale','')} | {run_id}"
+                    date = str(meta.get("created_at") or "Unknown date").replace("T", " ")[:16]
+                    method = meta.get("statistical_method") or "Unknown method"
+                    label = f"{date} | {meta.get('condition_A','')} vs {meta.get('condition_B','')} | {method}"
+                    details = f"{meta.get('created_at','')} | {label} | {run_id} | Preparation: {meta.get('parent_preparation_run_id','')}"
                     load_statistics(self.project, run_id)
                 except Exception:
-                    label = f"Incomplete run | {run_id}"
+                    label = "Incomplete statistics run"
+                    details = run_id
                 self.stat_history.addItem(label, run_id)
-                records.append({"Run ID": run_id, "Status": "Incomplete run" if label.startswith("Incomplete") else "Ready", "Description": label})
+                self.stat_history.setItemData(self.stat_history.count()-1, details, Qt.ItemDataRole.ToolTipRole)
+                records.append({"Description": label, "Status": "Incomplete run" if label.startswith("Incomplete") else "Ready", "Run ID": run_id})
         self.stat_history.blockSignals(False)
-        self._fill(self.history_table, pd.DataFrame(records, columns=["Run ID", "Status", "Description"]))
+        self._fill(self.history_table, pd.DataFrame(records, columns=["Description", "Status", "Run ID"]))
         if selected:
             index = self.stat_history.findData(selected)
             if index >= 0: self.stat_history.setCurrentIndex(index)

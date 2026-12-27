@@ -3,6 +3,7 @@
 Geometry, dragging and display filters never modify scientific CSV artifacts.
 """
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
 
 import math
@@ -97,9 +98,9 @@ class StringNetworkViewer(QWidget):
         self.reset_layout_button = QPushButton("Reset Layout")
         self.export_button = QPushButton("Export network image...")
         self.scene = QGraphicsScene(self); self.view = NetworkGraphicsView(self.scene)
-        controls = QHBoxLayout()
+        controls = ActionBar()
         for widget in (self.layers, self.component, self.seed_focus, self.search, self.show_labels): controls.addWidget(widget)
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for button in (self.highlight_common, self.fit_button, self.zoom_in, self.zoom_out, self.reset_view, self.reset_layout_button, self.export_button): actions.addWidget(button)
         layout = QVBoxLayout(self); layout.addWidget(self.title); layout.addWidget(self.legend); layout.addLayout(controls)
         layout.addWidget(self.message); layout.addWidget(self.view, 1); layout.addLayout(actions)

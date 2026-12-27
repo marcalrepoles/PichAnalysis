@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save, remembered_directory
 
 import json
@@ -93,7 +94,7 @@ class StringPage(QWidget):
         compact_database_details(config.layout(), self.database, self.open_database, "STRING")
         for widget,label in ((scrollable_configuration(config, self.run_button),"Configuration"),(viewer_page,"Network"),(self.tables["summary"],"Summary"),(self.tables["seeds"],"Seeds"),(network_tabs,"Internal / expansion"),(common_page,"Common neighbors"),(self.tables["seed_support"],"Seed support"),(metrics_page,"Metrics"),(hubs_page,"Hubs"),(self.tables["components"],"Components"),(evidence_tabs,"Evidence"),(self.tables["mapping"],"Mapping"),(self.tables["unmapped"],"Unmapped"),(self.tables["ambiguous"],"Ambiguous"),(graphs_page,"Graphs"),(history_page,"History")):self.tabs.addTab(widget,label)
         self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.export_network_data=QPushButton("Export network data...");self.open_results=QPushButton("Open STRING results folder")
-        actions=QHBoxLayout()
+        actions = ActionBar()
         for widget in (self.export_table,self.export_workbook,self.export_graph,self.export_network_data,self.open_results):actions.addWidget(widget)
         outer=QVBoxLayout(self);outer.addWidget(QLabel("STRING — Homo sapiens"));outer.addWidget(self.tabs,1);outer.addLayout(actions)
         self.open_database.clicked.connect(self.open_database_requested)

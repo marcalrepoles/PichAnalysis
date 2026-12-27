@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
 from .scientific_table import scientific_item, size_scientific_headers
 
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView,QComboBox,QDoubleSpinBox,QFileD
 
 from ..core.database_manager import DatabaseManager
 from .protein_selection import ProteinSelection
-from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
+from .analysis_layout import DatabaseDescription, compact_database_details, frozen_enrichment_note, scrollable_configuration
 from .figure_preview import FigurePreview
 from ..core.interpro_database import InterProCancelled
 from ..core.interpro_pfam_analysis import (InterProPfamOutputs,InterProPfamParameters,InterProPfamTargetOutsideBackgroundError,architectures_for_protein,interpro_for_protein,interpro_locations_for_protein,interpro_pfam_experiment_accessions,list_interpro_pfam_runs,pfam_for_protein,pfam_locations_for_protein,proteins_for_interpro,proteins_for_pfam,read_interpro_pfam_outputs,run_interpro_pfam_analysis,select_interpro_pfam_set,_resolved_accessions)
@@ -66,6 +67,8 @@ class InterProPfamPage(QWidget):
         help_text=QLabel("Frequency: Shows how many proteins in the selected target contain each annotation.\nEnrichment: Tests whether an annotation is more frequent in the selected target than in the remaining experimental background.\nLocations: A protein may contain the same domain more than once. Repeated locations do not increase membership counts.\nArchitecture: Shows the ordered arrangement of structural annotations along each protein.");help_text.setWordWrap(True)
         self.readiness=QLabel();self.readiness.setWordWrap(True);self.run_button=QPushButton("Run InterPro/Pfam analysis");self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide();self.running_text=QLabel()
         config=QWidget();layout=QVBoxLayout(config);layout.addWidget(QLabel("1. Annotation data"));layout.addWidget(self.metadata);layout.addWidget(self.open_database);layout.addWidget(self.annotation_set);layout.addWidget(self.set_status);row=QHBoxLayout();[row.addWidget(x) for x in (self.build_set,self.cancel_build,self.open_set)];layout.addLayout(row);layout.addWidget(self.build_progress);layout.addWidget(self.build_text);form=QFormLayout();form.addRow("2. Target set",self.target);form.addRow("Manual selection",self.manual);form.addRow("3. Background",self.background);layout.addLayout(form);layout.addWidget(self.presence_help);layout.addWidget(self.background_help);layout.addWidget(QLabel("4. Analysis settings"));layout.addWidget(self.advanced);layout.addWidget(help_text);layout.addWidget(self.readiness);layout.addWidget(self.run_button);layout.addWidget(self.progress);layout.addWidget(self.running_text)
+        self.selection_form = form
+        form.setRowVisible(self.manual, False)
         self.summary=QTableWidget();self.coverage=QTableWidget();self.interpro_frequency=QTableWidget();self.interpro_type=QComboBox();self.interpro_enrichment=QTableWidget();self.interpro_enrichment_filter=QComboBox();self.interpro_enrichment_filter.addItems(["All tested","Significant only"]);self.interpro_excluded=QTableWidget();self.no_interpro=QLabel("No InterPro entries met the selected FDR threshold.")
         self.pfam_frequency=QTableWidget();self.pfam_enrichment=QTableWidget();self.pfam_enrichment_filter=QComboBox();self.pfam_enrichment_filter.addItems(["All tested","Significant only"]);self.pfam_excluded=QTableWidget();self.no_pfam=QLabel("No Pfam entries met the selected FDR threshold.")
         self.protein=QComboBox();self.protein_interpro=QTableWidget();self.protein_pfam=QTableWidget();self.protein_interpro_locations=QTableWidget();self.protein_pfam_locations=QTableWidget();protein_tabs=QTabWidget();[protein_tabs.addTab(table,name) for table,name in ((self.protein_interpro,"InterPro annotations"),(self.protein_interpro_locations,"InterPro locations"),(self.protein_pfam,"Pfam annotations"),(self.protein_pfam_locations,"Pfam locations"))];proteins_page=self._page(self.protein,protein_tabs)
@@ -78,13 +81,13 @@ class InterProPfamPage(QWidget):
         self.tabs=QTabWidget();
         compact_database_details(config.layout(), self.metadata, self.open_database, "InterPro / Pfam")
         for widget,name in ((scrollable_configuration(config, self.run_button),"Configuration"),(self.summary,"Summary"),(self.coverage,"Annotation coverage"),(ip_tabs,"InterPro"),(pf_tabs,"Pfam"),(proteins_page,"Proteins"),(feature_page,"Feature navigation"),(architecture_page,"Architecture"),(repeated_page,"Repeated features"),(self.mapping,"Mapping"),(self.unmapped,"Unmapped"),(self.ambiguous,"Ambiguous"),(graphs,"Graphs"),(history_page,"History")):self.tabs.addTab(widget,name)
-        self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.open_results=QPushButton("Open InterPro/Pfam results folder");actions=QHBoxLayout();[actions.addWidget(x) for x in (self.export_table,self.export_workbook,self.export_graph,self.open_results)];outer=QVBoxLayout(self);outer.addWidget(QLabel("InterPro / Pfam"));outer.addWidget(self.tabs,1);outer.addLayout(actions)
+        self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.open_results=QPushButton("Open InterPro/Pfam results folder");actions = ActionBar();[actions.addWidget(x) for x in (self.export_table,self.export_workbook,self.export_graph,self.open_results)];outer=QVBoxLayout(self);outer.addWidget(QLabel("InterPro / Pfam"));outer.addWidget(self.tabs,1);outer.addLayout(actions)
         self.open_database.clicked.connect(self.open_database_requested);self.build_set.clicked.connect(self._build_annotation_set);self.cancel_build.clicked.connect(self._cancel_build);self.open_set.clicked.connect(self._open_set_folder);self.run_button.clicked.connect(lambda:self.run_requested.emit(self.parameters()));self.annotation_set.currentIndexChanged.connect(self.refresh_readiness);self.target.currentIndexChanged.connect(self._selection_changed);self.background.currentIndexChanged.connect(self.refresh_readiness);self.interpro_type.currentIndexChanged.connect(self._show_interpro_frequency);self.interpro_enrichment_filter.currentIndexChanged.connect(self._show_interpro_enrichment);self.pfam_enrichment_filter.currentIndexChanged.connect(self._show_pfam_enrichment);self.protein.currentIndexChanged.connect(self._show_protein);self.interpro_feature.currentIndexChanged.connect(self._show_feature);self.pfam_feature.currentIndexChanged.connect(self._show_feature);self.graph_choice.currentIndexChanged.connect(self._show_graph);self.history.currentIndexChanged.connect(self._load_history);self.export_table.clicked.connect(self._export_current);self.export_workbook.clicked.connect(self._export_workbook);self.export_graph.clicked.connect(self._export_graph);self.open_results.clicked.connect(self._open_results)
         self.resume_set=QPushButton("Resume incomplete annotation set")
         self.resume_set.clicked.connect(lambda: self._resume_build())
         retry=QPushButton("Retry failed queries only")
         retry.clicked.connect(lambda: self._resume_build(failed_only=True))
-        resume_actions=QHBoxLayout()
+        resume_actions = ActionBar()
         resume_actions.addWidget(self.resume_set)
         resume_actions.addWidget(retry)
         resume_actions.addStretch()
@@ -117,7 +120,10 @@ class InterProPfamPage(QWidget):
         if not path.is_file():return
         frame=pd.read_csv(path).drop_duplicates("source_row")
         for row in frame.itertuples(index=False):item=QListWidgetItem(f"{getattr(row,'uniprot_accession','')} | {getattr(row,'gene_symbol','')} | {getattr(row,'protein_name','')} | {getattr(row,'original_id','')}");item.setData(Qt.ItemDataRole.UserRole,int(row.source_row));self.manual.addItem(item)
-    def _selection_changed(self):self.manual.setVisible(self.target.currentData()=="Manual selection" or self.background.currentData()=="Manual selection");self.refresh_readiness()
+    def _selection_changed(self):
+        manual = any(combo.currentData()=="Manual selection" for combo in (self.target,self.background))
+        self.selection_form.setRowVisible(self.manual,manual)
+        self.refresh_readiness()
     def refresh_readiness(self):
         manifest=self.manager.interpro.metadata_manifest();self.metadata.setText(f"InterPro release: {manifest.get('interpro_release','Unknown')}\nPfam release: {manifest.get('pfam_release','Unknown')}\nMetadata status: {'Ready' if manifest else 'Not installed'}")
         if not manifest:self.readiness.setText("InterPro/Pfam metadata is not installed.");self.run_button.setEnabled(False);return
@@ -222,13 +228,14 @@ class InterProPfamPage(QWidget):
     def set_running(self,running):self.progress.setVisible(running);self.running_text.setText("Running InterPro/Pfam analysis..." if running else "");self.run_button.setEnabled(not running and "Ready for" in self.readiness.text())
     def _fill(self,table,frame):
         self._frames[table]=frame.copy();table.clear();table.setRowCount(len(frame));table.setColumnCount(len(frame.columns));table.setHorizontalHeaderLabels([str(x).replace("_"," ") for x in frame.columns])
-        size_scientific_headers(table)
         for r,values in enumerate(frame.itertuples(index=False,name=None)):
             for c,value in enumerate(values):table.setItem(r,c,scientific_item(value,frame.columns[c]))
+        size_scientific_headers(table)
     def show_outputs(self,o:InterProPfamOutputs):
         self.outputs=o;self._fill(self.summary,o.summary)
         applicable=o.metadata.get("enrichment_status")!="Not applicable"
-        explanation="Enrichment requires a nonempty target and a reference outside it. Frequency results remain available."
+        explanation=(frozen_enrichment_note(o.run_root / "raw", "uniprot_accession", suffix="_proteins")
+                     or "Enrichment requires a nonempty target and a reference outside it. Frequency results remain available.")
         self.no_interpro.setText("No InterPro entries met the selected FDR threshold." if applicable else explanation)
         self.no_pfam.setText("No Pfam entries met the selected FDR threshold." if applicable else explanation)
         try:coverage=self.manager.interpro.load_annotation_set(self.project.root,o.metadata.get("annotation_set_id")).proteins

@@ -1,5 +1,6 @@
 """On-demand biological exploration of one frozen source result."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
 
 import shutil
@@ -75,7 +76,7 @@ class BiologicalContextPage(QWidget):
         self.tabs.insertTab(0, overview_page, "Overview")
         viewer = QWidget()
         viewer_layout = QVBoxLayout(viewer)
-        actions = QHBoxLayout()
+        actions = ActionBar()
         self.official_button = QPushButton("Open official local image / diagram")
         self.official_button.clicked.connect(self.open_official)
         self.build_button = QPushButton("Build PichAnalysis view")

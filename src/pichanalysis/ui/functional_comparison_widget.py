@@ -1,5 +1,6 @@
 """Functional comparison embedded in Experiment Comparison."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_directory, remembered_save
 
 import json
@@ -75,12 +76,12 @@ class ModulePanel(QWidget):
             controls.addWidget(self.source_buttons[side],row,2)
             controls.addWidget(combo,row,3)
         controls.setColumnStretch(1,1)
-        history_bar = QHBoxLayout()
+        history_bar = ActionBar()
         history_bar.addWidget(QLabel("History"))
         history_bar.addWidget(self.history)
         history_bar.addWidget(self.load_button)
         history_bar.addWidget(self.compare_button)
-        unit_bar = QHBoxLayout()
+        unit_bar = ActionBar()
         unit_bar.addWidget(QLabel("Comparable unit"))
         unit_bar.addWidget(self.unit)
         unit_bar.addWidget(self.context_a)

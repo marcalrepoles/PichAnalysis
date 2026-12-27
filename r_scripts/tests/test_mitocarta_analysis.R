@@ -25,7 +25,9 @@ check(!is.na(overall$p_value)&&overall$alternative=="greater","17 Fisher")
 check(is.infinite(overall$odds_ratio),"18 infinite odds ratio")
 zero_or<-overall_mitocarta_enrichment(membership,c("NCBI:3"),c("NCBI:1","NCBI:3"));check(zero_or$odds_ratio==0,"19 zero odds ratio")
 degenerate<-overall_mitocarta_enrichment(membership,c("NCBI:1","NCBI:3"),c("NCBI:1","NCBI:3"))
-check(degenerate$status=="Not estimable" && is.na(degenerate$odds_ratio) && is.na(degenerate$p_value),"Empty reference is not estimable")
+check(degenerate$status=="Enrichment is not informative because the target and background are identical." &&
+      is.na(degenerate$odds_ratio) && is.na(degenerate$ci_low) && is.na(degenerate$ci_high) &&
+      degenerate$p_value==1,"Identical resolved sets retain the exact probability without an odds ratio")
 sub<-data.frame(Subcompartment=c("matrix","matrix","MIM","IMS"),gene_symbol=c("A","B","B","F"),stringsAsFactors=FALSE)
 target_mito<-membership[membership$canonical_gene_key%in%c("NCBI:1","NCBI:2"),];background_mito<-membership[membership$is_mitocarta,]
 check(nrow(annotation_enrichment(sub,target_mito,target_mito,"Subcompartment",1)$tested)==0,"Identical annotation target and background are not testable")

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_directory
 
 from pathlib import Path
@@ -228,7 +229,7 @@ class ProteinExplorerPage(QWidget):
         self._history_index = -1
         self._restoring = False
         layout = QVBoxLayout(self)
-        toolbar = QHBoxLayout()
+        toolbar = ActionBar()
         self.back, self.forward = QPushButton("Back"), QPushButton("Forward")
         self.query, self.entity_filter, self.organism_filter = QLineEdit(), QComboBox(), QComboBox()
         self.query.setPlaceholderText("Gene, protein, accession or other supported identifier")

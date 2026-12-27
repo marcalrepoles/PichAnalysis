@@ -1,5 +1,6 @@
 """Explicit, offline builder and history viewer for Consolidated Reports."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_directory
 from .dialog_folders import remembered_file
 from .figure_preview import FigurePreview
@@ -104,7 +105,7 @@ class ConsolidatedReportPage(QWidget):
         self.preview = QLabel("Select runs and artifacts to preview report contents.")
         self.preview.setWordWrap(True)
         layout.addWidget(self.preview)
-        buttons = QHBoxLayout()
+        buttons = ActionBar()
         self.refresh = QPushButton("Refresh source runs")
         self.preview_figure = QPushButton("Preview selected figure…")
         self.preview_figure.setEnabled(False)
@@ -118,7 +119,7 @@ class ConsolidatedReportPage(QWidget):
         self.history = QTableWidget(0, 6)
         self.history.setHorizontalHeaderLabels(["Date/time", "Title", "Modules", "Selected runs", "Report ID", "Status"])
         layout.addWidget(self.history, 1)
-        history_buttons = QHBoxLayout()
+        history_buttons = ActionBar()
         self.open_report = QPushButton("Open report")
         self.open_folder = QPushButton("Open report folder")
         self.export_html = QPushButton("Export HTML...")

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 
 import json
 from datetime import datetime
@@ -43,7 +44,7 @@ class ProjectPage(QWidget):
         layout.addWidget(QLabel("Recent projects"))
         self.recent = QListWidget()
         layout.addWidget(self.recent, 1)
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for label, handler in (
             ("Pin / unpin", self._toggle_pin),
             ("Remove from list", self._forget_selected),

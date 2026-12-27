@@ -1,13 +1,14 @@
 from __future__ import annotations
+from .compact_controls import ActionBar, CurrentTabWidget
 from .dialog_folders import remembered_save
-from .analysis_layout import show_run_status
+from .analysis_layout import add_history_run, show_run_status
 from .protein_selection import ProteinSelection
 from ..core.pathway_resources import kegg_release, supplemental_paths
 from .scientific_table import scientific_item, size_scientific_headers
 from pathlib import Path
-from PySide6.QtCore import Signal,Qt
+from PySide6.QtCore import QEvent, QTimer, Signal,Qt
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import QSplitter
+from PySide6.QtWidgets import QScroller, QSplitter
 import pandas as pd
 from PySide6.QtWidgets import QComboBox,QDoubleSpinBox,QFileDialog,QFormLayout,QHBoxLayout,QLabel,QLineEdit,QMessageBox,QProgressBar,QPushButton,QScrollArea,QSpinBox,QTableWidget,QTableWidgetItem,QTabWidget,QVBoxLayout,QWidget
 from ..core.database_manager import DatabaseManager
@@ -33,11 +34,24 @@ class KEGGPage(QWidget):
   for w in (self.database,self.source,self.open_database):cl.addWidget(w)
   cl.addLayout(form);cl.addWidget(self.help);cl.addWidget(self.ready);cl.addWidget(self.run);cl.addWidget(self.progress)
   self.summary=QTableWidget();self.frequency=QTableWidget();self.enrichment=QTableWidget();self.pathway=QComboBox();self.image=QLabel("Pathway images are not installed for the active KEGG snapshot.");self.image.setAlignment(Qt.AlignmentFlag.AlignCenter);self.proteins=QTableWidget();self.scale=1.0;self.overlay=None
-  self.fit=QPushButton("Fit to Window");self.actual=QPushButton("Actual Size");self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.export=QPushButton("Export Highlighted Pathway...");controls=QHBoxLayout()
+  summary_page=QWidget();summary_layout=QVBoxLayout(summary_page)
+  self.enrichment_note=QLabel();self.enrichment_note.setWordWrap(True);self.enrichment_note.hide()
+  summary_layout.addWidget(self.enrichment_note);summary_layout.addWidget(self.summary,1)
+  self.fit=QPushButton("Fit to Window");self.actual=QPushButton("Actual Size");self.zoom_in=QPushButton("Zoom In");self.zoom_out=QPushButton("Zoom Out");self.export=QPushButton("Export Highlighted Pathway...");controls = ActionBar()
   for b in (self.fit,self.actual,self.zoom_in,self.zoom_out,self.export):controls.addWidget(b)
   scroll=QScrollArea();scroll.setWidget(self.image);scroll.setWidgetResizable(False);self.scroll=scroll
+  scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+  scroll.viewport().installEventFilter(self)
+  QScroller.grabGesture(scroll.viewport(), QScroller.ScrollerGestureType.LeftMouseButtonGesture)
+  self._fit_mode=True
+  self._initial_map_split=True
   viewer=QWidget();self.viewer=viewer;vl=QVBoxLayout(viewer);vl.addWidget(self.pathway);vl.addLayout(controls)
   split=QSplitter(Qt.Orientation.Vertical);split.addWidget(scroll);split.addWidget(self.proteins);split.setStretchFactor(0,4);split.setStretchFactor(1,1)
+  self.map_splitter=split
+  self._fit_timer=QTimer(self);self._fit_timer.setSingleShot(True);self._fit_timer.timeout.connect(self._fit_viewport)
+  self.toggle_proteins=QPushButton("Hide pathway proteins")
+  self.toggle_proteins.clicked.connect(self._toggle_protein_panel)
+  controls.addWidget(self.toggle_proteins)
   vl.addWidget(split,1)
   self.resource_status=QLabel();self.resource_status.setWordWrap(True);vl.addWidget(self.resource_status)
   open_explorer=QPushButton("Open in Pathway Explorer")
@@ -45,18 +59,20 @@ class KEGGPage(QWidget):
   controls.addWidget(open_explorer)
   manage_resources=QPushButton("Manage pathway resources")
   manage_resources.clicked.connect(self.open_database_requested)
-  vl.addWidget(manage_resources,0,Qt.AlignmentFlag.AlignLeft)
+  controls.addWidget(manage_resources)
   self.export.setEnabled(False)
   for table in (self.frequency,self.enrichment):
    table.cellDoubleClicked.connect(lambda row,_column,t=table:self._activate_pathway_row(t,row))
   self.protein=QComboBox();self.protein_paths=QTableWidget();self.open_path=QPushButton("Open in Pathway Viewer");protein_view=QWidget();pl=QVBoxLayout(protein_view);pl.addWidget(QLabel("Select protein/gene"));pl.addWidget(self.protein);pl.addWidget(self.protein_paths);pl.addWidget(self.open_path)
   self.history=QComboBox();history=QWidget();hl=QVBoxLayout(history);hl.addWidget(QLabel("Previous KEGG runs"));hl.addWidget(self.history);self.history_status=QLabel();hl.addWidget(self.history_status);hl.addStretch()
   compact_database_details(config.layout(), self.database, self.open_database, "KEGG")
-  tabs=QTabWidget();self.tabs=tabs;tabs.addTab(scrollable_configuration(config, self.run),"Configuration");tabs.addTab(self.summary,"Summary");tabs.addTab(self.frequency,"Pathway Frequency");tabs.addTab(self.enrichment,"Pathway Enrichment");tabs.addTab(viewer,"Pathway Viewer");tabs.addTab(protein_view,"Proteins");tabs.addTab(history,"History");layout=QVBoxLayout(self);layout.addWidget(tabs)
-  self.run.clicked.connect(self._emit);self.open_database.clicked.connect(self.open_database_requested);self.pathway.currentIndexChanged.connect(self._show_pathway);self.fit.clicked.connect(self.fit_to_window);self.actual.clicked.connect(lambda:self._set_scale(1));self.zoom_in.clicked.connect(lambda:self._set_scale(self.scale*1.25));self.zoom_out.clicked.connect(lambda:self._set_scale(self.scale/1.25));self.export.clicked.connect(self._export);self.protein.currentIndexChanged.connect(self._show_protein_paths);self.open_path.clicked.connect(self._open_selected_path);self.history.currentTextChanged.connect(self._load_history)
+  tabs=CurrentTabWidget();self.tabs=tabs;tabs.addTab(scrollable_configuration(config, self.run),"Configuration");tabs.addTab(summary_page,"Summary");tabs.addTab(self.frequency,"Pathway Frequency");tabs.addTab(self.enrichment,"Pathway Enrichment");tabs.addTab(viewer,"Pathway Viewer");tabs.addTab(protein_view,"Proteins");tabs.addTab(history,"History");layout=QVBoxLayout(self);layout.addWidget(tabs)
+  self.run.clicked.connect(self._emit);self.open_database.clicked.connect(self.open_database_requested);self.pathway.currentIndexChanged.connect(self._show_pathway);self.fit.clicked.connect(self.fit_to_window);self.actual.clicked.connect(lambda:self._set_scale(1));self.zoom_in.clicked.connect(lambda:self._set_scale(self.scale*1.25));self.zoom_out.clicked.connect(lambda:self._set_scale(self.scale/1.25));self.export.clicked.connect(self._export);self.protein.currentIndexChanged.connect(self._show_protein_paths);self.open_path.clicked.connect(self._open_selected_path)
+  self.history.currentIndexChanged.connect(lambda _:self._load_history(self.history.currentData()))
  def set_project(self,project:Project|None):
   self.project=project;self.target.clear();self.background.clear()
   self.outputs=None
+  self.enrichment_note.hide()
   self.history.blockSignals(True);self.history.clear()
   self.pathway.clear();self.protein.clear();self.image.clear();self.overlay=None
   self.export.setEnabled(False)
@@ -66,7 +82,10 @@ class KEGGPage(QWidget):
   if project:
    for key,label in available_sets(project).items():self.target.addItem(label,key);self.background.addItem(label,key)
    i=self.background.findData("mapped");self.background.setCurrentIndex(max(i,0))
-   self.background.insertItem(0,"All KEGG-mapped genes in the experiment","all_experiment");self.background.setCurrentIndex(0);self.history.addItems(list_kegg_runs(project))
+   self.background.insertItem(0,"All KEGG-mapped genes in the experiment","all_experiment");self.background.setCurrentIndex(0)
+   for run_id in list_kegg_runs(project):
+    add_history_run(self.history,run_id,project.root/"analyses/KEGG/runs"/run_id/"metadata.json",
+                    "KEGG",target_key="target",background_key="background",method_key="enrichment_method")
   self.history.setCurrentIndex(-1);self.history.blockSignals(False)
   state=kegg_readiness(project,self.manager);ok,msg=self.manager.pathway_analysis_compatibility();snap=self.manager.active_snapshot();self.database.setText(f"KEGG database\nStatus: {msg}\nSnapshot: {snap.name if snap else '—'}")
   self.ready.setText(state.reason);self.run.setEnabled(state.ready)
@@ -76,12 +95,25 @@ class KEGGPage(QWidget):
  def set_running(self,running):self.progress.setVisible(running);self.run.setEnabled(not running)
  def _fill(self,table,frame):
   table.setRowCount(len(frame));table.setColumnCount(len(frame.columns));table.setHorizontalHeaderLabels(list(frame.columns))
-  size_scientific_headers(table)
   for r,row in enumerate(frame.itertuples(index=False,name=None)):
    for c,v in enumerate(row):table.setItem(r,c,scientific_item(v,frame.columns[c]))
+  size_scientific_headers(table)
+  if table in (self.frequency,self.enrichment) and "name" in frame:
+   column=frame.columns.get_loc("name")
+   table.horizontalHeader().moveSection(table.horizontalHeader().visualIndex(column),0)
+   table.setColumnWidth(column,max(280,table.columnWidth(column)))
  def show_outputs(self,o:KEGGOutputs):
   show_run_status(self.history_status,"KEGG",o.root,o.metadata)
-  self.outputs=o;self._fill(self.summary,o.summary);self._fill(self.frequency,o.frequency);self._fill(self.enrichment,o.enrichment);self.pathway.clear()
+  note=o.metadata.get("enrichment_note") or ""
+  self.enrichment_note.setText(note)
+  self.enrichment_note.setVisible(bool(note))
+  summary=o.summary.copy()
+  if "metric" in summary:
+   summary["metric"]=summary["metric"].replace({
+    "Entities mapped to KEGG":"KEGG mapping rows with candidates",
+    "Entities ambiguous":"Ambiguous KEGG mapping rows",
+   })
+  self.outputs=o;self._fill(self.summary,summary);self._fill(self.frequency,o.frequency);self._fill(self.enrichment,o.enrichment);self.pathway.clear()
   pathways=pd.concat([o.frequency,o.enrichment],ignore_index=True).drop_duplicates("pathway_id")
   for row in pathways.itertuples():self.pathway.addItem(f"{row.pathway_id} — {getattr(row,'name','')}",row.pathway_id)
   self.protein.clear()
@@ -89,6 +121,7 @@ class KEGGPage(QWidget):
  def _show_pathway(self):
   pid=self.pathway.currentData();snap=self.manager.active_snapshot()
   self.overlay=None;self.export.setEnabled(False);self.proteins.setRowCount(0);self.image.clear()
+  self.image.resize(1,1)
   if not pid:return
   recorded=self.outputs.metadata.get("snapshot_id") if self.outputs else None
   if recorded and (not snap or snap.name!=recorded):
@@ -119,11 +152,43 @@ class KEGGPage(QWidget):
    if membership_path.is_file():
     members=pd.read_csv(membership_path);members=members[members["pathway_id"]==pid]
     wanted=[x for x in ("gene_symbol","kegg_gene_id","uniprot_accession","protein_name","original_id","uniprot_function","ncbi_summary") if x in members.columns];self._fill(self.proteins,members[wanted])
- def _set_scale(self,value):
-  self.scale=max(.1,min(8.0,float(value)))
-  if self.overlay is not None:self.image.setPixmap(QPixmap.fromImage(self.overlay).scaled(self.overlay.width()*self.scale,self.overlay.height()*self.scale,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation));self.image.adjustSize()
+ def eventFilter(self, watched, event):
+  if watched is self.scroll.viewport() and event.type() in (QEvent.Type.Resize,QEvent.Type.Show):
+   self._fit_timer.start(0)
+  return super().eventFilter(watched,event)
+ def _toggle_protein_panel(self):
+  show=self.proteins.isHidden()
+  self.proteins.setVisible(show)
+  self.toggle_proteins.setText("Hide pathway proteins" if show else "Show pathway proteins")
+  if show:
+   self._initial_map_split=True
+  self._fit_timer.start(0)
+ def _set_scale(self,value,*,fit=False):
+  self._fit_mode=fit
+  self.scale=float(value) if fit else max(.1,min(8.0,float(value)))
+  policy=Qt.ScrollBarPolicy.ScrollBarAlwaysOff if fit else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+  self.scroll.setHorizontalScrollBarPolicy(policy)
+  self.scroll.setVerticalScrollBarPolicy(policy)
+  if self.overlay is not None:
+   pixmap=QPixmap.fromImage(self.overlay).scaled(
+    max(1,int(self.overlay.width()*self.scale)),max(1,int(self.overlay.height()*self.scale)),
+    Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+   self.image.setPixmap(pixmap)
+   self.image.resize(pixmap.size())
  def fit_to_window(self):
-  if self.overlay is not None:self._set_scale(min(self.scroll.viewport().width()/self.overlay.width(),self.scroll.viewport().height()/self.overlay.height()))
+  self._fit_mode=True
+  self._fit_viewport()
+  self._fit_timer.start(0)
+ def _fit_viewport(self):
+  if self.overlay is None:
+   return
+  if self._initial_map_split and self.map_splitter.isVisible() and not self.proteins.isHidden():
+   height=self.map_splitter.height()-self.map_splitter.handleWidth()
+   self._initial_map_split=False
+   self.map_splitter.setSizes([int(height*.8),int(height*.2)])
+  if self._fit_mode:
+   viewport=self.scroll.viewport()
+   self._set_scale(min(viewport.width()/self.overlay.width(),viewport.height()/self.overlay.height()),fit=True)
  def _export(self):
   if self.overlay is None:return
   pid=self.pathway.currentData();internal=self.project.root/"analyses/KEGG/pathways"/pid/"highlighted.png";export_overlay(self.overlay,internal);name,_=remembered_save(self,"graph_export","Export Highlighted Pathway",f"{pid}_highlighted.png","PNG (*.png)")

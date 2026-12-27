@@ -1,9 +1,9 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
-from .analysis_layout import show_run_status
+from .analysis_layout import IDENTICAL_ENRICHMENT_SETS, add_history_run, frozen_enrichment_note, show_run_status
 from .scientific_table import scientific_item, size_scientific_headers
 
-import json
 from pathlib import Path
 from typing import Callable
 
@@ -43,6 +43,9 @@ class MitoCartaPage(QWidget):
         self.method_help=QLabel("MitoCarta membership: Shows which experimentally resolved genes belong to MitoCarta3.0.\nOverall enrichment: Tests whether MitoCarta genes are more frequent in the selected target than in the remaining experimental background.\nSub-compartment enrichment: Tests mitochondrial sub-compartments using only MitoCarta-positive genes in the experimental background.\nMitoPathway enrichment: Tests MitoPathways using only MitoCarta-positive genes in the experimental background.");self.method_help.setWordWrap(True)
         self.readiness=QLabel();self.readiness.setWordWrap(True);self.run_button=QPushButton("Run MitoCarta analysis");self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide();self.running_text=QLabel()
         config=QWidget();form=QFormLayout();form.addRow("2. Target set",self.target);form.addRow("Manual selection",self.manual);form.addRow("3. Background",self.background);layout=QVBoxLayout(config);layout.addWidget(QLabel("1. Database"));layout.addWidget(self.database);layout.addWidget(self.open_database);layout.addLayout(form);layout.addWidget(self.manual_help);layout.addWidget(self.presence_help);layout.addWidget(self.background_help);layout.addWidget(QLabel("4. Analysis settings"));layout.addWidget(self.advanced);layout.addWidget(self.method_help);layout.addWidget(self.readiness);layout.addWidget(self.run_button);layout.addWidget(self.progress);layout.addWidget(self.running_text)
+        self.selection_form = form
+        form.setRowVisible(self.manual, False)
+        self.manual_help.hide()
         self.summary=QTableWidget();self.membership=QTableWidget();self.membership_filter=QComboBox();self.membership_filter.addItem("All resolved genes","all");self.membership_filter.addItem("MitoCarta only","mito");self.membership_filter.addItem("Non-MitoCarta only","non");membership_page=self._page(self.membership_filter,self.membership)
         self.overall=QTableWidget();self.overall_note=QLabel("Reference represents background \\ target. Values are loaded from the persisted Fisher exact test.");overall_page=self._page(self.overall_note,self.overall)
         self.sub_frequency=QTableWidget();self.sub_choice=QComboBox();self.sub_genes=QTableWidget();sub_frequency_page=self._page(QLabel("Genes may belong to more than one sub-compartment."),self.sub_frequency,QLabel("Select sub-compartment"),self.sub_choice,self.sub_genes)
@@ -51,10 +54,15 @@ class MitoCartaPage(QWidget):
         self.path_enrichment=QTableWidget();self.path_filter=QComboBox();self.path_filter.addItem("All tested","all");self.path_filter.addItem("Significant only","significant");self.no_path_significant=QLabel("No MitoPathways met the selected FDR threshold.");self.path_excluded=QTableWidget();path_tabs=QTabWidget();path_tabs.addTab(self.path_enrichment,"Tested");path_tabs.addTab(self.path_excluded,"Excluded by minimum overlap");path_enrichment_page=self._page(self.path_filter,self.no_path_significant,path_tabs)
         self.gene_choice=QComboBox();self.gene_compartments=QTableWidget();self.gene_pathways=QTableWidget();gene_tabs=QTabWidget();gene_tabs.addTab(self.gene_compartments,"Sub-compartments");gene_tabs.addTab(self.gene_pathways,"MitoPathways")
         self.gene_view=MitoCartaGenes()
-        genes_page=self._page(self.gene_view,gene_tabs)
+        genes_page=QWidget()
+        genes_layout=QVBoxLayout(genes_page)
+        genes_layout.addWidget(self.gene_view,4)
+        genes_layout.addWidget(gene_tabs,1)
+        gene_tabs.hide()
         self.gene_choice.setParent(genes_page)
         self.gene_choice.hide()
         self.gene_view.selected.connect(lambda key:self.gene_choice.setCurrentIndex(self.gene_choice.findData(key)))
+        self.gene_choice.currentIndexChanged.connect(lambda index:gene_tabs.setVisible(index>=0))
         self.gene_view.compartment_selected.connect(lambda value:self.sub_choice.setCurrentIndex(self.sub_choice.findData(value)))
         self.sub_choice.currentIndexChanged.connect(self._sync_gene_compartment)
         self.gene_view.protein_requested.connect(lambda row:self.protein_requested.emit(row,self.outputs.metadata) if self.outputs else None)
@@ -64,7 +72,7 @@ class MitoCartaPage(QWidget):
         self.tabs=QTabWidget();
         compact_database_details(config.layout(), self.database, self.open_database, "MitoCarta")
         for widget,name in ((scrollable_configuration(config, self.run_button),"Configuration"),(self.summary,"Summary"),(membership_page,"Membership"),(overall_page,"Overall enrichment"),(sub_frequency_page,"Sub-compartment frequency"),(sub_enrichment_page,"Sub-compartment enrichment"),(path_frequency_page,"MitoPathway frequency"),(path_enrichment_page,"MitoPathway enrichment"),(genes_page,"Genes"),(self.mapping,"Mapping"),(self.unmapped,"Unmapped"),(self.ambiguous,"Ambiguous"),(graphs_page,"Graphs"),(history_page,"History")):self.tabs.addTab(widget,name)
-        self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.open_folder=QPushButton("Open MitoCarta results folder");actions=QHBoxLayout()
+        self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.open_folder=QPushButton("Open MitoCarta results folder");actions = ActionBar()
         for table,key,choice,target_page in (
             (self.sub_frequency,"Subcompartment",self.sub_choice,sub_frequency_page),
             (self.sub_enrichment,"Subcompartment",self.sub_choice,sub_frequency_page),
@@ -113,7 +121,10 @@ class MitoCartaPage(QWidget):
         for row in frame.itertuples(index=False):
             source=int(row.source_row);item=QListWidgetItem(f"{getattr(row,'gene_symbol','')} | NCBI {getattr(row,'ncbi_gene_id','')} | UniProt {getattr(row,'uniprot_accession','')} | {getattr(row,'original_id','')}");item.setData(Qt.ItemDataRole.UserRole,source);self.manual.addItem(item)
         self._selection_changed()
-    def _selection_changed(self):manual=self.target.currentData()=="Manual selection" or self.background.currentData()=="Manual selection";self.manual.setVisible(manual);self.manual_help.setVisible(manual)
+    def _selection_changed(self):
+        manual = any(combo.currentData()=="Manual selection" for combo in (self.target,self.background))
+        self.selection_form.setRowVisible(self.manual,manual)
+        self.manual_help.setVisible(manual)
     def parameters(self):return {"target_selection":self.target.currentData(),"background_selection":self.background.currentData(),"manual_rows":tuple(int(item.data(Qt.ItemDataRole.UserRole)) for item in self.manual.selectedItems()),"minimum_overlap":self.minimum.value(),"fdr_cutoff":self.fdr.value(),"top_n":self.top_n.value()}
     def _emit_run(self):
         if (self.target.currentData()=="Manual selection" or self.background.currentData()=="Manual selection") and not self.manual.selectedItems():self.readiness.setText("Select at least one experimental entity for Manual selection.");return
@@ -121,9 +132,9 @@ class MitoCartaPage(QWidget):
     def set_running(self,running):self.progress.setVisible(running);self.running_text.setText("Running MitoCarta analysis..." if running else "");self.run_button.setEnabled(not running and mitocarta_readiness(self.project,self.manager)[0])
     def _fill(self,table,frame):
         self._current_frames[table]=frame.copy();table.clear();table.setRowCount(len(frame));table.setColumnCount(len(frame.columns));table.setHorizontalHeaderLabels([str(column) for column in frame.columns])
-        size_scientific_headers(table)
         for row,values in enumerate(frame.itertuples(index=False,name=None)):
             for column,value in enumerate(values):table.setItem(row,column,scientific_item(value,frame.columns[column]))
+        size_scientific_headers(table)
     def _clear_results(self):
         self.outputs=None;self._current_frames.clear()
         self.gene_view.set_outputs(None)
@@ -131,11 +142,14 @@ class MitoCartaPage(QWidget):
         self.gene_choice.clear();self.sub_choice.clear();self.path_choice.clear();self.graph_choice.clear();self.graph_preview.setText("No plots are available for this run.")
     def show_outputs(self,outputs):
         self.outputs=outputs;self._fill(self.summary,outputs.summary);self._fill(self.overall,outputs.overall);self._fill(self.sub_frequency,outputs.subcompartment_frequency);self._fill(self.path_frequency,outputs.pathway_frequency);self._fill(self.mapping,outputs.mapping);self._fill(self.unmapped,outputs.unmapped);self._fill(self.ambiguous,outputs.ambiguous);self._fill(self.path_excluded,outputs.pathway_excluded);self._show_membership();self._show_sub_enrichment();self._show_path_enrichment();self.no_sub_significant.setVisible(outputs.subcompartment_significant.empty);self.no_path_significant.setVisible(outputs.pathway_significant.empty)
-        note=outputs.metadata.get("enrichment_note")
+        same_universe = self._show_overall_status(outputs)
+        note=(IDENTICAL_ENRICHMENT_SETS
+              if same_universe else outputs.metadata.get("enrichment_note"))
         self.no_sub_significant.setText(note if isinstance(note,str) and note else "No sub-compartments met the selected FDR threshold.")
         self.no_path_significant.setText(note if isinstance(note,str) and note else "No MitoPathways met the selected FDR threshold.")
         target_genes=mitocarta_target_genes(outputs);self.gene_choice.blockSignals(True);self.gene_choice.clear()
         for row in target_genes.itertuples(index=False):self.gene_choice.addItem(f"{row.gene_symbol} — {row.canonical_gene_key}",str(row.canonical_gene_key))
+        self.gene_choice.setCurrentIndex(-1)
         self.gene_choice.blockSignals(False)
         self.sub_choice.blockSignals(True)
         self.sub_choice.clear()
@@ -146,13 +160,46 @@ class MitoCartaPage(QWidget):
         if compartment>=0:
             self.sub_choice.setCurrentIndex(compartment)
         self.sub_choice.blockSignals(False)
-        self.path_choice.clear();[self.path_choice.addItem(str(value),str(value)) for value in outputs.pathway_frequency.get("MitoPathway",pd.Series(dtype=str))]
+        self.path_choice.clear()
+        if "MitoPathway" in outputs.pathway_frequency:
+            paths = outputs.pathway_frequency
+            if "pathway_full" in paths:
+                paths = paths.sort_values("pathway_full", kind="stable")
+            for row in paths.to_dict("records"):
+                key = str(row["MitoPathway"])
+                hierarchy = row.get("pathway_full")
+                label = hierarchy if isinstance(hierarchy, str) and hierarchy.strip() else key
+                self.path_choice.addItem(label, key)
+                self.path_choice.setItemData(self.path_choice.count()-1, label, Qt.ItemDataRole.ToolTipRole)
         self.graph_choice.blockSignals(True);self.graph_choice.clear();pngs={path.stem:path for path in outputs.graphs if path.suffix.lower()==".png"};pdfs={path.stem:path for path in outputs.graphs if path.suffix.lower()==".pdf"}
         for stem,path in sorted(pngs.items()):self.graph_choice.addItem(stem.replace("_"," ").title(),{"png":path,"pdf":pdfs.get(stem)})
         self.graph_choice.blockSignals(False);self._show_gene_navigation();self._show_compartment_genes();self._show_pathway_genes();self._show_graph();show_run_status(self.history_status,"MitoCarta",outputs.run_root,outputs.metadata);[button.setEnabled(True) for button in (self.export_table,self.export_workbook,self.open_folder)];self.export_graph.setEnabled(self.graph_choice.count()>0);self._refresh_history(outputs.metadata.get("run_id"))
     def _show_membership(self):
         if not self.outputs:return self._fill(self.membership,pd.DataFrame())
         frame=self.outputs.membership.copy();flag=frame.is_mitocarta.astype(str).str.lower().isin({"true","1","t"});mode=self.membership_filter.currentData();self._fill(self.membership,frame if mode=="all" else frame[flag if mode=="mito" else ~flag])
+    def _show_overall_status(self, outputs):
+        warning = IDENTICAL_ENRICHMENT_SETS
+        same_universe = (outputs.metadata.get("overall_enrichment_status") == warning
+                         or bool(frozen_enrichment_note(outputs.run_root / "raw",
+                                                        "canonical_gene_key", suffix="_genes")))
+        self.overall_note.setText(warning if same_universe else
+                                  "Reference represents background outside the target. Values are loaded from the persisted Fisher exact test.")
+        self.overall_note.setWordWrap(True)
+        if same_universe:
+            for column in ("odds_ratio", "ci_low", "ci_high", "status"):
+                if column in outputs.overall:
+                    index = outputs.overall.columns.get_loc(column)
+                    for row in range(self.overall.rowCount()):
+                        cell = self.overall.item(row, index)
+                        cell.setText("Not interpretable")
+                        cell.setToolTip(warning)
+            for row in range(self.summary.rowCount()):
+                if self.summary.item(row, 0).text() == "Overall odds ratio":
+                    item = self.summary.item(row, 1)
+                    item.setText("Not interpretable")
+                    item.setToolTip(warning)
+        return same_universe
+
     def _show_sub_enrichment(self):self._fill(self.sub_enrichment,pd.DataFrame() if not self.outputs else (self.outputs.subcompartment_significant if self.sub_filter.currentData()=="significant" else self.outputs.subcompartment_enrichment))
     def _show_path_enrichment(self):self._fill(self.path_enrichment,pd.DataFrame() if not self.outputs else (self.outputs.pathway_significant if self.path_filter.currentData()=="significant" else self.outputs.pathway_enrichment))
     def _show_gene_navigation(self):
@@ -181,11 +228,9 @@ class MitoCartaPage(QWidget):
         self.history.blockSignals(True);self.history.clear()
         if self.project:
             for run_id in list_mitocarta_runs(self.project):
-                path=self.project.root/"analyses/MitoCarta/runs"/run_id/"metadata.json";label=run_id
-                try:
-                    meta=json.loads(path.read_text(encoding="utf-8"));label=f"{run_id} | {meta.get('target_definition','Unknown target')} | {meta.get('background_definition','Unknown background')} | MitoCarta {meta.get('mitocarta_version','Unknown')} | Snapshot {meta.get('snapshot_id','Unknown')}"
-                except (OSError,ValueError):label=f"{run_id} | Incomplete metadata"
-                self.history.addItem(label,run_id)
+                path=self.project.root/"analyses/MitoCarta/runs"/run_id/"metadata.json"
+                add_history_run(self.history,run_id,path,"MitoCarta",target_key="target_definition",
+                                background_key="background_definition",method_key="overall_test")
         self.history.setCurrentIndex(self.history.findData(selected) if selected else -1);self.history.blockSignals(False)
     def _load_history(self,index):
         if not self.project or index<0:return

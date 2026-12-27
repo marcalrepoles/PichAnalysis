@@ -9,10 +9,12 @@ from PySide6.QtWidgets import QApplication, QSplashScreen, QStyleFactory
 
 from .core.resources import branding_asset
 from .ui.main_window import MainWindow
+from .ui.compact_controls import install_compact_controls
 
 
 def show_branded_window(application: QApplication, minimum_splash_ms: int = 3000) -> tuple[MainWindow, QSplashScreen]:
     """Keep the splash visible for at least the minimum or until startup ends."""
+    install_compact_controls(application)
     icon = QIcon(str(branding_asset("icon.ico")))
     if icon.isNull():
         raise RuntimeError("PichAnalysis icon could not be loaded.")

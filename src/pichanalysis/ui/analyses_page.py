@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .compact_controls import ActionBar, CurrentTabWidget
 
 from typing import Any
 
@@ -91,7 +92,7 @@ class AnalysesPage(QWidget):
         self.preview.itemSelectionChanged.connect(lambda: self.mapping_biological_context.setEnabled(bool(self.project and self.preview.selectedItems())))
         self.mapping_protein_explorer = QPushButton("Open in Protein Explorer")
         self.mapping_protein_explorer.clicked.connect(self._mapping_protein_explorer)
-        actions = QHBoxLayout()
+        actions = ActionBar()
         for button in (self.export_table, self.export_workbook, self.open_results, self.explore_mapping, self.mapping_biological_context,self.mapping_protein_explorer):
             button.setEnabled(False)
             actions.addWidget(button)
@@ -153,7 +154,7 @@ class AnalysesPage(QWidget):
             attach_protein_explorer_action(page,module_id,self.open_protein_explorer)
         for panel in self.experiment_comparison_page.functional.panels.values():
             attach_protein_explorer_action(panel,"functional_comparison",self.open_protein_explorer)
-        module_tabs = QTabWidget()
+        module_tabs = CurrentTabWidget()
         self.module_tabs = module_tabs
         module_tabs.addTab(mapping_page, "Identification and Annotation")
         module_tabs.addTab(self.presence_page, "Presence / absence")

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .protein_selection import ProteinSelection
 from .scientific_table import scientific_item, size_scientific_headers
 
@@ -14,7 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.go_analysis import GOOutputs, available_sets, go_readiness, list_go_runs, read_go_outputs
-from .analysis_layout import collapse_form, scrollable_configuration
+from .analysis_layout import add_history_run, collapse_form, scrollable_configuration
 from .figure_preview import FigurePreview
 from ..core.project import Project
 
@@ -51,7 +52,7 @@ class GOPage(QWidget):
         self.source=QLabel("GO source for this run: —"); self.summary=QLabel("No results available."); self.summary.setWordWrap(True)
         self.table_picker=QComboBox(); self.table=QTableWidget(); self.detail=QPlainTextEdit(); self.detail.setReadOnly(True)
         self.export_table=QPushButton("Export current table"); self.export_workbook=QPushButton("Export workbook"); self.open_folder=QPushButton("Open GO folder")
-        actions=QHBoxLayout(); [actions.addWidget(x) for x in (self.export_table,self.export_workbook,self.open_folder)]
+        actions = ActionBar(); [actions.addWidget(x) for x in (self.export_table,self.export_workbook,self.open_folder)]
         results=QWidget(); rl=QVBoxLayout(results); rl.addWidget(self.source); rl.addWidget(self.summary); rl.addWidget(self.table_picker); rl.addWidget(self.table,1); rl.addWidget(self.detail); rl.addLayout(actions)
         self.graph_picker=QComboBox(); self.graph=FigurePreview("No graph available."); self.export_graph=QPushButton("Export graph")
         graphs=QWidget(); gl=QVBoxLayout(graphs); gl.addWidget(self.graph_picker); gl.addWidget(self.graph,1); gl.addWidget(self.export_graph)
@@ -70,7 +71,7 @@ class GOPage(QWidget):
             for key,label in available_sets(project).items(): self.target.addItem(label,key)
             for key,label in available_sets(project).items():
                 if key in {"all_experiment","mapped","manual"}: self.background.addItem(label,key)
-            index=self.background.findData("mapped"); self.background.setCurrentIndex(max(0,index)); self.history.addItems(list_go_runs(project))
+            index=self.background.findData("mapped"); self.background.setCurrentIndex(max(0,index)); self._refresh_history()
         self.readiness.setText(state.reason); self.run_button.setEnabled(state.ready)
 
     def _emit_run(self)->None:
@@ -84,17 +85,28 @@ class GOPage(QWidget):
     def show_outputs(self,outputs:GOOutputs)->None:
         self.outputs=outputs;m=outputs.metadata;self.source.setText(f"GO source for this run: {m.get('organism')} | {m.get('orgdb')} {m.get('orgdb_version')} | GO.db {m.get('go_db_version')} | Evidence: {m.get('evidence_filter')}")
         significant=int(outputs.summary.get("significant_terms",pd.Series(dtype=int)).sum());self.summary.setText(f"Target: {m.get('target_count')} | Background: {m.get('background_count')} | With GO: {m.get('annotated_count')} | Without GO: {m.get('unannotated_count')} | Terms tested: {int(outputs.summary.get('terms_tested',pd.Series(dtype=int)).sum())} | Significant: {significant}")
+        notes = outputs.summary.get("enrichment_note", pd.Series(dtype=str)).dropna().unique()
+        if len(notes):
+            self.summary.setText(self.summary.text() + "\n" + "\n".join(notes))
         self.table_picker.clear()
         for path in outputs.tables:self.table_picker.addItem(path.name,str(path))
         self.graph_picker.clear()
         for path in outputs.graphs:self.graph_picker.addItem(path.stem,str(path))
-        self.history.clear(); self.history.addItems(list_go_runs(self.project))
-        self.history.setCurrentIndex(self.history.findText(str(m.get("run_id",""))))
+        self._refresh_history(m.get("run_id"))
+
+    def _refresh_history(self, selected=None):
+        self.history.clear()
+        if self.project:
+            for run_id in list_go_runs(self.project):
+                metadata=self.project.root/"analyses/GO/runs"/run_id/"metadata.json"
+                add_history_run(self.history,run_id,metadata,"Gene Ontology",target_key="target_name",
+                                background_key="background_name",method_key="enrichment_method")
+        self.history.setCurrentIndex(self.history.findData(selected) if selected else -1)
 
     def load_history(self, index):
         if self.project and index >= 0:
             try:
-                self.show_outputs(read_go_outputs(self.project,self.history.itemText(index)))
+                self.show_outputs(read_go_outputs(self.project,self.history.itemData(index)))
             except (RuntimeError,ValueError) as error:
                 self.summary.setText(f"Could not load frozen GO run: {error}")
 

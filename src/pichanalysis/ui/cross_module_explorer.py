@@ -1,5 +1,6 @@
 """Offline, auditable navigation among already persisted analysis results."""
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_save
 
 import csv
@@ -72,7 +73,7 @@ class CrossModuleExplorer(QWidget):
 
         toggle_details(False)
         details_toggle.toggled.connect(toggle_details)
-        actions = QHBoxLayout()
+        actions = ActionBar()
         self.open_button = QPushButton("Open in analysis")
         self.open_button.setEnabled(False)
         self.export_button = QPushButton("Export cross-module summary...")

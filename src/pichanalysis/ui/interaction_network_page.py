@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .compact_controls import ActionBar
 from .dialog_folders import remembered_directory
 from pathlib import Path
 import pandas as pd
@@ -32,7 +33,7 @@ class InteractionNetworkPage(QWidget):
             filters.addWidget(box,index//2,index%2)
         form.addRow("Evidence sources",filters);form.addRow("Minimum native STRING score",self.score);form.addRow("Maximum nodes",self.max_nodes);form.addRow("Maximum interactions",self.max_edges)
         overlay_row=QHBoxLayout();overlay_row.addWidget(self.overlay_type);overlay_row.addWidget(self.overlay_table);overlay_row.addWidget(self.apply_overlay);form.addRow("Experimental overlay",overlay_row)
-        actions=QHBoxLayout()
+        actions = ActionBar()
         for button in (self.build,self.expand,self.remove,self.open_protein,self.export):actions.addWidget(button)
         actions.addStretch()
         self.status=QLabel("No network loaded.");self.status.setWordWrap(True);self.viewer=StringNetworkViewer();self.details=QTableWidget();tabs=QTabWidget();tabs.addTab(self.viewer,"Network");tabs.addTab(self.details,"Selected evidence")

@@ -1,5 +1,6 @@
 """Search existing experimental entries without rewriting their identifiers."""
 import pandas as pd
+from .compact_controls import ActionBar
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -47,7 +48,7 @@ class ProteinSelection(QWidget):
             item.setData(Qt.ItemDataRole.UserRole,index)
             review.addItem(item)
         layout.addWidget(review)
-        actions=QHBoxLayout()
+        actions = ActionBar()
         remove=QPushButton("Remove selected")
         done=QPushButton("Done")
         def remove_selected():

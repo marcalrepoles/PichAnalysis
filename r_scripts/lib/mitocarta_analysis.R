@@ -99,12 +99,13 @@ overall_mitocarta_enrichment <- function(membership, target, background, alterna
   reference <- setdiff(background, target); reference_rows <- membership[membership$canonical_gene_key %in% reference, , drop=FALSE]
   a <- sum(target_rows$is_mitocarta); b <- nrow(target_rows)-a; c <- sum(reference_rows$is_mitocarta); d <- nrow(reference_rows)-c
   matrix_value <- matrix(c(a,c,b,d), nrow=2, dimnames=list(c("Target","Background outside target"),c("MitoCarta","non-MitoCarta")))
+  same_universe <- a + b > 0L && setequal(target, background)
   estimable <- all(rowSums(matrix_value) > 0) && all(colSums(matrix_value) > 0)
   fit <- if (estimable) stats::fisher.test(matrix_value, alternative=alternative) else NULL
   data.frame(target_mitocarta=a,target_non_mitocarta=b,reference_mitocarta=c,reference_non_mitocarta=d,
     odds_ratio=if(is.null(fit))NA_real_ else unname(fit$estimate),ci_low=if(is.null(fit))NA_real_ else fit$conf.int[[1]],
-    ci_high=if(is.null(fit))NA_real_ else fit$conf.int[[2]],p_value=if(is.null(fit))NA_real_ else fit$p.value,
-    alternative=alternative, status=if (estimable) "Tested" else "Not estimable",
+    ci_high=if(is.null(fit))NA_real_ else fit$conf.int[[2]],p_value=if(same_universe)1 else if(is.null(fit))NA_real_ else fit$p.value,
+    alternative=alternative, status=if (same_universe) "Enrichment is not informative because the target and background are identical." else if (estimable) "Tested" else "Not estimable",
     stringsAsFactors=FALSE)
 }
 
