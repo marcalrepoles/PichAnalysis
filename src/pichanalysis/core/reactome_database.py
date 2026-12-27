@@ -143,6 +143,9 @@ class ReactomeDatabase:
  def is_diagrams_ready(self):return self.diagram_manifest().get("status")==DatabaseState.READY and bool(self.diagram_index())
  def diagram_state(self):
   if self.is_diagrams_ready():return DatabaseState.READY
+  if self.active_snapshot():
+   status=self.diagram_manifest().get("status",DatabaseState.NOT_INSTALLED)
+   return DatabaseState.INCOMPLETE if status==DatabaseState.READY else status
   manifests=sorted(self.snapshots.glob("*/manifest.json"),reverse=True) if self.snapshots.exists() else []
   for path in manifests:
    try:
@@ -150,7 +153,7 @@ class ReactomeDatabase:
     if component:return component.get("status",DatabaseState.INCOMPLETE)
    except (OSError,json.JSONDecodeError):pass
   return DatabaseState.NOT_INSTALLED
- def diagram_manifest(self):return self.manifest().get("components",{}).get("diagrams",{})
+ def diagram_manifest(self,snapshot=None):return self.manifest(snapshot).get("components",{}).get("diagrams",{})
  def interactive_manifest(self,snapshot:Path|None=None):return self.manifest(snapshot).get("components",{}).get("interactive",{})
  def is_interactive_ready(self,snapshot:Path|None=None):return self.interactive_manifest(snapshot).get("status")==DatabaseState.READY
  def interactive_index(self,snapshot:Path|None=None):
@@ -175,14 +178,14 @@ class ReactomeDatabase:
    if not paths:return False
    validate_pair(paths[0],paths[1],stable_id)
   return True
- def diagram_index(self):
-  snap=self.active_snapshot();index=snap/"diagram_index.csv" if snap else None
+ def diagram_index(self,snapshot=None):
+  snap=snapshot or self.active_snapshot();index=snap/"diagram_index.csv" if snap else None
   if not index or not index.is_file():return {}
   try:
    with index.open(newline="",encoding="utf-8") as stream:return {row["Reactome_ID"]:row["relative_path"] for row in csv.DictReader(stream)}
   except (OSError,KeyError,csv.Error):return {}
- def diagram_path(self,reactome_id:str):
-  snap=self.active_snapshot();relative=self.diagram_index().get(str(reactome_id).upper())
+ def diagram_path(self,reactome_id:str,snapshot=None):
+  snap=snapshot or self.active_snapshot();relative=self.diagram_index(snap).get(str(reactome_id).strip().upper())
   if not snap or not relative:return None
   root=(snap/"diagrams").resolve();path=(root/relative).resolve();return path if path.is_file() and root in path.parents else None
  def has_diagram(self,reactome_id:str):return self.diagram_path(reactome_id) is not None

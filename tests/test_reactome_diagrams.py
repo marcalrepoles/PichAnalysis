@@ -150,6 +150,12 @@ def test_local_viewer_zoom_limits_fit_export_and_original_immutable(tmp_path, mo
     destination = tmp_path / "export.png"; monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(destination), "PNG (*.png)")); page._export_diagram()
     assert destination.read_bytes() == source.read_bytes()
     assert __import__("hashlib").sha256(source.read_bytes()).hexdigest() == before
+    page._show_diagram("R-HSA-404")
+    assert "Diagram unavailable for this pathway" in page.diagram_status.text()
+    source.write_bytes(b"unreadable image")
+    page._show_diagram("R-HSA-1")
+    assert "Diagram loading failed" in page.diagram_status.text()
+    assert all(not button.isEnabled() for button in page._diagram_controls)
     page.close(); app.processEvents()
 
 
@@ -157,4 +163,5 @@ def test_page_handles_unavailable_diagram_without_blocking_analysis(tmp_path):
     app = QApplication.instance() or QApplication([]); manager = DatabaseManager(tmp_path / "db"); manager.reactome.install_from_directory(write_core(tmp_path / "core"))
     page = ReactomePage(manager); page._show_diagram("R-HSA-404")
     assert "No local diagram" in page.diagram_image.text() and not page.diagram_export.isEnabled()
+    assert "Diagram resources not installed" in page.diagram_status.text()
     assert manager.reactome.is_core_ready() and not manager.reactome.is_diagrams_ready(); page.close(); app.processEvents()

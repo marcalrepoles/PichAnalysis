@@ -135,8 +135,8 @@ class MainWindow(QMainWindow):
         self.project_page.open_button.clicked.connect(self._open_project)
         self.project_page.recent_open_requested.connect(self._open_recent_project)
         self.project_page.recent_relocate_requested.connect(self._locate_recent_project)
-        self.project_page.folder_button.clicked.connect(self._open_folder)
-        self.project_page.close_button.clicked.connect(self._close_project);self.project_page.rename_button.clicked.connect(self._rename_project);self.project_page.copy_button.clicked.connect(self._copy_project);self.project_page.move_button.clicked.connect(self._move_project);self.project_page.backup_button.clicked.connect(self._backup_project);self.project_page.restore_button.clicked.connect(self._restore_project_backup);self.project_page.audit_button.clicked.connect(self._audit_project)
+        self.project_page.project_action_requested.connect(self._recent_project_action)
+        self.project_page.restore_button.clicked.connect(self._restore_project_backup)
         self.data_page.import_button.clicked.connect(self._import_data)
         self.data_page.save_mapping_requested.connect(self._save_mapping)
         self.scripts_page.test_requested.connect(self._test_r)
@@ -387,21 +387,39 @@ class MainWindow(QMainWindow):
 
     def _locate_recent_project(self, previous):
         if self._operation_in_progress():
-            QMessageBox.information(self,"Operation in progress","Wait for the current operation before switching projects.")
+            QMessageBox.information(self,"Operation in progress","Wait for the current operation before locating projects.")
             return
         directory = self._choose_project_folder("open", "Locate project folder")
         if not directory:
             return
         try:
             project = open_project(Path(directory))
-            self.project_page.remember_project(project, previous)
-            self._activate_project(project, "Project opened from new location")
+            self.project_page.remember_project(project, previous, accessed=False)
         except ProjectError as error:
             QMessageBox.warning(self, "Invalid project", str(error))
 
-    def _open_folder(self) -> None:
-        if self.project and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project.root))):
-            QMessageBox.warning(self, "Folder", "Could not open the project folder.")
+    def _recent_project_action(self, action, directory):
+        path = Path(directory)
+        if action == "folder":
+            if not path.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                QMessageBox.warning(self, "Folder", "Could not open the project folder.")
+            return
+        if self._operation_in_progress():
+            QMessageBox.information(self, "Operation in progress", "Wait for the current operation to finish.")
+            return
+        active = self.project is not None and self.project.root == path
+        if action in {"close", "rename", "move"}:
+            if not active:
+                QMessageBox.information(self, "Open project first", "Open this project before using this action.")
+                return
+            {"close": self._close_project, "rename": self._rename_project, "move": self._move_project}[action]()
+            return
+        try:
+            project = self.project if active else open_project(path)
+        except ProjectError as error:
+            QMessageBox.warning(self, "Invalid project", str(error))
+            return
+        {"copy": self._copy_project, "backup": self._backup_project, "audit": self._audit_project}[action](project)
     def _close_project(self):
         if not self.project:return
         self.logger.info("Project closed");self.project=None;self.runtime.set_project(None);self._configure_log();self.project_page.clear_project();self._set_project_enabled(False);self.navigation.setCurrentRow(0)
@@ -412,11 +430,14 @@ class MainWindow(QMainWindow):
             for handler in tuple(self.logger.handlers):handler.close();self.logger.removeHandler(handler)
             try:self._activate_project(move_project(self.project,self.project.root.parent,name.strip()),"Project renamed")
             except (ProjectError,OSError) as error:self._configure_log();QMessageBox.warning(self,"Could not rename project",str(error))
-    def _copy_project(self):
-        if not self.project:return
-        parent=remembered_directory(self,"project_copy","Choose destination parent folder");name,ok=QInputDialog.getText(self,"Copy project","Copied project name:",text=self.project.name+" Copy")
+    def _copy_project(self, project):
+        parent=remembered_directory(self,"project_copy","Choose destination parent folder")
+        if not parent:return
+        name,ok=QInputDialog.getText(self,"Copy project","Copied project name:",text=project.name+" Copy")
         if parent and ok and name.strip():
-            try:self._activate_project(copy_project(self.project,Path(parent),name.strip()),"Project copied and opened")
+            try:
+                copied=copy_project(project,Path(parent),name.strip())
+                QMessageBox.information(self,"Project copied",f"Copy created at {copied.root}. Use Open Existing Project to open it.")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Could not copy project",str(error))
     def _move_project(self):
         if not self.project:return
@@ -425,20 +446,18 @@ class MainWindow(QMainWindow):
             for handler in tuple(self.logger.handlers):handler.close();self.logger.removeHandler(handler)
             try:self._activate_project(move_project(self.project,Path(parent)),"Project moved")
             except (ProjectError,OSError) as error:self._configure_log();QMessageBox.warning(self,"Could not move project",str(error))
-    def _backup_project(self):
-        if not self.project:return
-        filename,_=remembered_file(self,"backup_create","Create portable project backup",self.project.name+".pichbackup","PichAnalysis backup (*.pichbackup)",save=True)
+    def _backup_project(self, project):
+        filename,_=remembered_file(self,"backup_create","Create portable project backup",project.name+".pichbackup","PichAnalysis backup (*.pichbackup)",save=True)
         if filename:
-            try:create_backup(self.project,Path(filename));QMessageBox.information(self,"Backup complete",f"Validated backup created at {filename}. Shared databases, dependencies, cache and preferences were not duplicated.")
+            try:create_backup(project,Path(filename));QMessageBox.information(self,"Backup complete",f"Validated backup created at {filename}. Shared databases, dependencies, cache and preferences were not duplicated.")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Backup failed",str(error))
     def _restore_project_backup(self):
         filename,_=remembered_file(self,"backup_restore","Restore portable project backup","","PichAnalysis backup (*.pichbackup)");parent=remembered_directory(self,"backup_destination","Choose restore parent folder") if filename else ""
         if filename and parent:
             try:self._activate_project(restore_backup(Path(filename),Path(parent)),"Project backup restored")
             except (ProjectError,OSError) as error:QMessageBox.warning(self,"Restore failed",str(error))
-    def _audit_project(self):
-        if not self.project:return
-        issues=audit_project(self.project);text="No missing internal files or invalid input references were found." if not issues else "\n".join(f"{item['kind']}: {item.get('field','')} {item['path']}" for item in issues);QMessageBox.information(self,"Project integrity",text)
+    def _audit_project(self, project):
+        issues=audit_project(project);text="No missing internal files or invalid input references were found." if not issues else "\n".join(f"{item['kind']}: {item.get('field','')} {item['path']}" for item in issues);QMessageBox.information(self,"Project integrity",text)
 
     def _import_data(self) -> None:
         if not self.project:

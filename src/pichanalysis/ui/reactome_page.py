@@ -157,15 +157,18 @@ class ReactomePage(QWidget):
         self.pathway = QComboBox()
         self.pathway_members = QTableWidget()
         pathway_page = QWidget()
+        pathway_page.setProperty("hideResultActions", True)
         pathway_layout = QVBoxLayout(pathway_page)
         pathway_layout.addWidget(QLabel("Select pathway by Reactome ID"))
         pathway_layout.addWidget(self.pathway)
         open_explorer = QPushButton("Open in Pathway Explorer")
         open_explorer.clicked.connect(self._open_pathway_explorer)
-        pathway_layout.addWidget(open_explorer,0,Qt.AlignmentFlag.AlignLeft)
         manage_diagrams = QPushButton("Manage pathway resources")
         manage_diagrams.clicked.connect(self.open_database_requested)
-        pathway_layout.addWidget(manage_diagrams,0,Qt.AlignmentFlag.AlignLeft)
+        resource_actions = ActionBar()
+        resource_actions.addWidget(open_explorer)
+        resource_actions.addWidget(manage_diagrams)
+        pathway_layout.addLayout(resource_actions)
         self.diagram_status = QLabel("No pathway selected.")
         self.diagram_status.setWordWrap(True)
         self.diagram_image = ExpandedFigureView(QPixmap())
@@ -183,10 +186,16 @@ class ReactomePage(QWidget):
         members.setCheckable(True)
         members.toggled.connect(self.pathway_members.setVisible)
         members.toggled.connect(lambda show: members.setText("Hide pathway members" if show else "Show pathway members"))
+        members.toggled.connect(lambda show: self.export_table.setVisible(show))
         fullscreen = QPushButton("Full Screen")
         fullscreen.clicked.connect(lambda: fullscreen_diagram(diagram_split, self.diagram_image))
         diagram_actions.addWidget(members)
         diagram_actions.addWidget(fullscreen)
+        self._diagram_controls = (self.diagram_open, self.diagram_fit, self.diagram_actual,
+                                  self.diagram_zoom_out, self.diagram_zoom_in, self.diagram_export, fullscreen)
+        for button in self._diagram_controls:
+            button.setEnabled(False)
+        self._diagram_source = None
         pathway_layout.addWidget(self.diagram_status); pathway_layout.addLayout(diagram_actions); pathway_layout.addWidget(diagram_split, 1)
         attribution = QLabel("Reactome pathway diagrams — © Reactome, licensed under CC BY 4.0."); attribution.setWordWrap(True); pathway_layout.addWidget(attribution)
 
@@ -248,6 +257,9 @@ class ReactomePage(QWidget):
         layout.addWidget(QLabel("Reactome — Homo sapiens"))
         layout.addWidget(self.tabs, 1)
         add_result_toolbar(layout,self.tabs,actions,table_action=self.export_table,graph_action=self.export_graph)
+        self.tabs.currentChanged.connect(
+            lambda index: self.export_table.setVisible(not self.pathway_members.isHidden())
+            if self.tabs.widget(index) is pathway_page else None)
 
         self.open_database.clicked.connect(self.open_database_requested)
         self.run_button.clicked.connect(self._emit_run)
@@ -468,21 +480,61 @@ class ReactomePage(QWidget):
         if not self.outputs or not self.pathway.currentData():
             self._fill(self.pathway_members, pd.DataFrame())
             self._show_diagram(None); return
-        frame=reactome_pathway_proteins(self.outputs, self.pathway.currentData()).copy();frame["Diagram_available"]=self.manager.reactome.has_diagram(self.pathway.currentData());self._fill(self.pathway_members, frame)
         self._show_diagram(self.pathway.currentData())
+        frame=reactome_pathway_proteins(self.outputs, self.pathway.currentData()).copy();frame["Diagram_available"]=self._diagram_source is not None;self._fill(self.pathway_members, frame)
 
     def _show_protein_pathways(self) -> None:
         if not self.outputs or not self.protein.currentData():
             self._fill(self.protein_pathways, pd.DataFrame())
             return
         frame=reactome_protein_pathways(self.outputs, self.protein.currentData()).copy()
-        if "Reactome_ID" in frame: frame["Diagram_available"]=frame["Reactome_ID"].map(self.manager.reactome.has_diagram)
+        if "Reactome_ID" in frame: frame["Diagram_available"]=frame["Reactome_ID"].map(self._has_result_diagram)
         self._fill(self.protein_pathways, frame)
 
+    def _diagram_snapshot(self):
+        database = self.manager.reactome
+        recorded = self.outputs.metadata.get("snapshot_id") if self.outputs else None
+        if not recorded:
+            return database.active_snapshot()
+        if isinstance(recorded, str) and recorded not in {".", ".."} and not any(c in recorded for c in "/\\:"):
+            return database.snapshots / recorded
+        return None
+
+    def _has_result_diagram(self, identifier):
+        snapshot = self._diagram_snapshot()
+        database = self.manager.reactome
+        return bool(snapshot and database.diagram_path(identifier, snapshot))
+
     def _show_diagram(self, reactome_id) -> None:
-        path=self.manager.reactome.diagram_path(str(reactome_id)) if reactome_id else None
-        self._diagram_pixmap=QPixmap(str(path)) if path else QPixmap(); self.diagram_export.setEnabled(bool(path));self.diagram_open.setEnabled(bool(path))
-        if self._diagram_pixmap.isNull(): self.diagram_image.setText("No local diagram is available for this pathway.");self.diagram_status.setText(f"{reactome_id or 'Pathway'}: diagram not available locally.");return
+        database = self.manager.reactome
+        snapshot = self._diagram_snapshot()
+        path = None
+        if not reactome_id:
+            status = "No pathway selected."
+        elif snapshot is None or not snapshot.is_dir():
+            status = "The Reactome snapshot for this result is unavailable locally."
+        else:
+            component = database.diagram_manifest(snapshot)
+            index = database.diagram_index(snapshot)
+            identifier = str(reactome_id).strip().upper()
+            if not component and not index:
+                status = "Diagram resources not installed for this Reactome snapshot."
+            elif not index or str(component.get("status")) != "Ready":
+                status = "Diagram loading failed: the local diagram installation is incomplete or unreadable."
+            elif identifier not in index:
+                status = "Diagram unavailable for this pathway in the installed snapshot."
+            else:
+                path = database.diagram_path(identifier, snapshot)
+                status = "Diagram loading failed: the indexed image is missing or unreadable."
+        self._diagram_pixmap = QPixmap(str(path)) if path else QPixmap()
+        loaded = not self._diagram_pixmap.isNull()
+        self._diagram_source = path if loaded else None
+        for button in self._diagram_controls:
+            button.setEnabled(loaded)
+        if not loaded:
+            self.diagram_image.setText("No local diagram loaded.")
+            self.diagram_status.setText(status)
+            return
         self.diagram_image.setPixmap(self._diagram_pixmap)
         self.diagram_status.setText(f"{reactome_id}: local diagram available.");self._fit_diagram()
 
@@ -497,7 +549,7 @@ class ReactomePage(QWidget):
         self._diagram_scale = self.diagram_image.transform().m11()
 
     def _export_diagram(self) -> None:
-        source=self.manager.reactome.diagram_path(str(self.pathway.currentData()))
+        source=self._diagram_source
         if not source:return
         filename,_=remembered_save(self,"graph_export","Export original Reactome diagram",source.name,"PNG (*.png)")
         if filename:

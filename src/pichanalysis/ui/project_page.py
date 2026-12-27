@@ -1,96 +1,152 @@
 from __future__ import annotations
-from .compact_controls import ActionBar
 
 import json
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QStyle, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
+    QSizePolicy, QStyle, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
+)
 
 from ..core.project import Project
+from .compact_controls import ActionBar
 
 
 class ProjectPage(QWidget):
     recent_open_requested = Signal(str)
     recent_relocate_requested = Signal(str)
+    project_action_requested = Signal(str, str)
+    recent_widths = (52, 132, 112, 124, 125, 83, 150)
 
     def __init__(self) -> None:
         super().__init__()
-        self.new_button = QPushButton("New project")
-        self.open_button = QPushButton("Open existing project")
-        self.folder_button = self._icon_action("Open project folder", QStyle.StandardPixmap.SP_DirOpenIcon)
-        self.close_button=QPushButton("Close project");self.rename_button=QPushButton("Rename project");self.copy_button=QPushButton("Copy project");self.move_button=QPushButton("Move project");self.backup_button=QPushButton("Create backup");self.restore_button=QPushButton("Restore backup");self.audit_button=QPushButton("Check project integrity")
-        for button in (self.close_button,self.rename_button,self.copy_button,self.move_button,self.backup_button,self.audit_button):button.setEnabled(False)
-        self.folder_button.setEnabled(False)
-        self.details = QLabel("No project is open.")
-        self.details.setWordWrap(True)
-        layout = QVBoxLayout(self)
-        primary = QHBoxLayout()
-        primary.addWidget(self.new_button)
-        primary.addWidget(self.open_button)
-        primary.addStretch()
-        layout.addLayout(primary)
-        layout.addWidget(QLabel("Active project"))
-        layout.addWidget(self.details)
-        layout.addWidget(QLabel("Project management"))
-        management = QGridLayout()
-        buttons = (self.folder_button,self.rename_button,self.copy_button,self.move_button,
-                   self.backup_button,self.restore_button,self.audit_button,self.close_button)
-        for index, button in enumerate(buttons):
-            management.addWidget(button, index // 2, index % 2, Qt.AlignmentFlag.AlignLeft)
-        management.setColumnStretch(2, 1)
-        layout.addLayout(management)
-        layout.addWidget(QLabel("Recent projects"))
-        self.recent = QListWidget()
-        layout.addWidget(self.recent, 1)
-        actions = ActionBar()
-        self.pin_button = self._icon_action("Pin recent project")
-        self.pin_button.setText("📌")
-        self.pin_button.setCheckable(True)
-        remove = self._icon_action("Remove from recent projects", QStyle.StandardPixmap.SP_TrashIcon)
-        locate = self._icon_action("Locate moved project", QStyle.StandardPixmap.SP_DirOpenIcon)
-        self.recent_actions = (self.pin_button, remove, locate)
-        for button, handler in zip(self.recent_actions, (self._toggle_pin, self._forget_selected, self._locate_selected)):
-            button.clicked.connect(handler)
-            actions.addWidget(button)
-        actions.addStretch()
-        layout.addLayout(actions)
-        self.recent.itemDoubleClicked.connect(
-            lambda item: self.recent_open_requested.emit(item.data(Qt.ItemDataRole.UserRole))
-        )
         self.settings = QSettings("PichAnalysis", "PichAnalysis")
-        self.recent.itemSelectionChanged.connect(self._sync_recent_actions)
-        self._refresh_recent()
+        self.active_path = None
+        self.new_button = QPushButton("New Project")
+        self.open_button = QPushButton("Open Existing Project")
+        self.restore_button = QPushButton("Restore Backup")
+        layout = QVBoxLayout(self)
+        primary = ActionBar()
+        for button in (self.new_button, self.open_button, self.restore_button):
+            primary.addWidget(button)
+        layout.addLayout(primary)
 
-    def _icon_action(self, label, standard_icon=None):
+        active = QGroupBox("Active Project")
+        self.active_fields = {}
+        form = QFormLayout(active)
+        for name in ("Project name", "Experiment", "Dataset", "Project location", "Imported file"):
+            field = QLabel()
+            field.setTextFormat(Qt.TextFormat.PlainText)
+            field.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            self.active_fields[name] = field
+            form.addRow(name, field)
+        self.active_form = form
+        self.no_active = QLabel("No project is open.")
+        form.addRow(self.no_active)
+        self.active_actions = QWidget()
+        form.addRow(self.active_actions)
+        layout.addWidget(active)
+
+        layout.addWidget(QLabel("Recent Projects"))
+        self.search = QLineEdit(placeholderText="Search by project, dataset or location")
+        self.search.setClearButtonEnabled(True)
+        layout.addWidget(self.search)
+        self.recent = QTableWidget(0, 7)
+        self.recent.setProperty("preserveTableLayout", True)
+        self.recent.setHorizontalHeaderLabels(("Pinned", "Project", "Dataset", "Location",
+                                               "Last accessed", "Status", "Actions"))
+        self.recent.verticalHeader().hide()
+        self.recent.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.recent.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.recent.setAlternatingRowColors(True)
+        for i, width in enumerate(self.recent_widths):
+            self.recent.setColumnWidth(i, width)
+        self._resizing_columns = False
+        self._manual_columns = False
+        self.recent.horizontalHeader().sectionResized.connect(self._remember_column_resize)
+        layout.addWidget(self.recent, 1)
+        self.recent.cellDoubleClicked.connect(
+            lambda row, column: self.recent_open_requested.emit(
+                self.recent.item(row, 1).data(Qt.ItemDataRole.UserRole))
+        )
+        self.search.textChanged.connect(self._refresh_recent)
+        self.clear_project()
+
+    def _remember_column_resize(self, *_):
+        if not self._resizing_columns:
+            self._manual_columns = True
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "recent") or self._manual_columns:
+            return
+        widths = list(self.recent_widths)
+        spare = max(0, self.recent.viewport().width() - sum(widths))
+        widths[1] += spare * 3 // 5
+        widths[2] += spare - spare * 3 // 5
+        self._resizing_columns = True
+        for index, width in enumerate(widths):
+            self.recent.setColumnWidth(index, width)
+        self._resizing_columns = False
+
+    def _icon_action(self, label, icon=None, text=""):
         button = QToolButton()
         button.setToolTip(label)
         button.setAccessibleName(label)
-        if standard_icon is not None:
-            button.setIcon(self.style().standardIcon(standard_icon))
-        side = max(button.sizeHint().width(), button.sizeHint().height())
-        button.setFixedSize(side, side)
+        if icon is not None:
+            button.setIcon(self.style().standardIcon(icon))
+        button.setText(text)
         return button
 
-    def _sync_recent_actions(self):
-        path = self._selected_path()
-        record = self._records().get(path)
-        for button in self.recent_actions:
-            button.setEnabled(record is not None)
-        pinned = bool(record and record.get("pinned"))
-        self.pin_button.setChecked(pinned)
-        label = "Unpin recent project" if pinned else "Pin recent project"
-        self.pin_button.setToolTip(label)
-        self.pin_button.setAccessibleName(label)
+    def _add_actions(self, layout, path, present, pinned, *, recent=True):
+        active = path == self.active_path
+        style = QStyle.StandardPixmap
+
+        def action(operation, label, icon, enabled=True):
+            button = self._icon_action(label, icon)
+            button.setEnabled(enabled)
+            button.clicked.connect(lambda: self.project_action_requested.emit(operation, path))
+            layout.addWidget(button)
+
+        if recent:
+            pin = self._icon_action("Unpin project" if pinned else "Pin project", text="📌")
+            pin.setCheckable(True)
+            pin.setChecked(pinned)
+            pin.clicked.connect(lambda: self._toggle_pin(path))
+            layout.addWidget(pin)
+        action("copy", "Copy Project", style.SP_FileIcon, present)
+        action("folder", "Open Project Folder", style.SP_DirOpenIcon, present)
+        if recent:
+            remove = self._icon_action("Remove from Recent Projects (keeps files)", style.SP_TrashIcon)
+            remove.clicked.connect(lambda: self._forget(path))
+            layout.addWidget(remove)
+        more = self._icon_action("More Actions", text="⋯")
+        menu = QMenu(more)
+        for operation, label, allowed in (("rename", "Rename Project", active and present),
+                                          ("move", "Move Project", active and present),
+                                          ("backup", "Create Backup", present),
+                                          ("audit", "Check Project Integrity", present)):
+            if present and not active and operation in {"rename", "move"}:
+                label += " (open project first)"
+            item = menu.addAction(label)
+            item.setEnabled(allowed)
+            item.triggered.connect(lambda checked=False, op=operation: self.project_action_requested.emit(op, path))
+        if active:
+            menu.addAction("Close Project", lambda: self.project_action_requested.emit("close", path))
+        if not present and recent:
+            menu.addAction("Locate Moved Project…", lambda: self.recent_relocate_requested.emit(path))
+        more.setMenu(menu)
+        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        layout.addWidget(more)
+        layout.addStretch()
 
     def _records(self):
         try:
             data = json.loads(self.settings.value("recent_projects", "{}", type=str))
-            if not isinstance(data, dict):
-                return {}
-            return {path: record for path, record in data.items()
-                    if isinstance(record, dict) and all(key in record for key in ("name", "dataset", "accessed"))}
+            return {p: row for p, row in data.items() if isinstance(row, dict)} if isinstance(data, dict) else {}
         except (TypeError, ValueError):
             return {}
 
@@ -98,67 +154,97 @@ class ProjectPage(QWidget):
         self.settings.setValue("recent_projects", json.dumps(records))
         self._refresh_recent()
 
+    @staticmethod
+    def _access_time(record):
+        try:
+            return datetime.fromisoformat(str(record.get("accessed", ""))).timestamp()
+        except (ValueError, OverflowError, OSError):
+            return float("-inf")
+
     def _refresh_recent(self):
-        selected = self._selected_path()
-        self.recent.clear()
-        ordered = sorted(self._records().items(), key=lambda pair: (
-            pair[1].get("pinned", False), pair[1].get("accessed", "")
-        ), reverse=True)
+        query = self.search.text().casefold().strip()
+        records = self._records()
+        ordered = sorted(records.items(), key=lambda pair: (
+            bool(pair[1].get("pinned")), self._access_time(pair[1])), reverse=True)
+        self.recent.setRowCount(0)
         for path, record in ordered:
-            marker = "★ " if record.get("pinned") else ""
-            status = "" if Path(path).is_dir() else " | Location unavailable"
-            item = QListWidgetItem(
-                f"{marker}{record['name']} | {record['dataset']} | {record['accessed']}{status}\n{path}"
-            )
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            self.recent.addItem(item)
-            if path == selected:
-                self.recent.setCurrentItem(item)
-        self._sync_recent_actions()
+            name, dataset = (str(record.get(key) or "") for key in ("name", "dataset"))
+            if query and not any(query in value.casefold() for value in (path, name, dataset)):
+                continue
+            present = Path(path).is_dir()
+            pinned = bool(record.get("pinned"))
+            status = "Active" if path == self.active_path else "" if present else "Location unavailable"
+            stamp = str(record.get("accessed") or "")
+            row = self.recent.rowCount()
+            self.recent.insertRow(row)
+            for col, value in enumerate(("★" if pinned else "", name, dataset, path,
+                                         stamp.replace("T", " ")[:16], status)):
+                item = QTableWidgetItem(value)
+                item.setToolTip(stamp if col == 4 else value)
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                self.recent.setItem(row, col, item)
+            buttons = QWidget()
+            actions = QHBoxLayout(buttons)
+            actions.setContentsMargins(2, 0, 2, 0)
+            actions.setSpacing(2)
+            self._add_actions(actions, path, present, pinned)
+            self.recent.setCellWidget(row, 6, buttons)
+            self.recent.setRowHeight(row, max(self.recent.verticalHeader().defaultSectionSize(), buttons.sizeHint().height()))
+        old = self.active_actions.layout()
+        if old is not None:
+            while old.count():
+                item = old.takeAt(0)
+                if item.widget() is not None:
+                    item.widget().deleteLater()
+        elif self.active_path:
+            old = QHBoxLayout(self.active_actions)
+            old.setContentsMargins(0, 0, 0, 0)
+        fallback = self.active_path is not None and self.active_path not in records
+        self.active_actions.setVisible(fallback)
+        if fallback:
+            self._add_actions(old, self.active_path, Path(self.active_path).is_dir(), False, recent=False)
 
-    def _selected_path(self):
-        item = self.recent.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
-
-    def _toggle_pin(self):
-        path, records = self._selected_path(), self._records()
+    def _toggle_pin(self, path):
+        records = self._records()
         if path in records:
             records[path]["pinned"] = not records[path].get("pinned", False)
             self._save_records(records)
 
-    def _forget_selected(self):
-        path, records = self._selected_path(), self._records()
+    def _forget(self, path):
+        records = self._records()
         if path in records:
             del records[path]
             self._save_records(records)
 
-    def _locate_selected(self):
-        path = self._selected_path()
-        if path:
-            self.recent_relocate_requested.emit(path)
-
-    def remember_project(self, project, previous=None):
+    def remember_project(self, project, previous=None, *, accessed=True):
         records = self._records()
         path = str(project.root)
         old = records.pop(str(previous), {}) if previous else records.get(path, {})
         inputs = project.config.get("input", {})
         records[path] = {
             "name": project.name,
-            "dataset": inputs.get("dataset_name") or inputs.get("processed_file") or "Unknown",
-            "accessed": datetime.now().astimezone().isoformat(timespec="minutes"),
+            "dataset": inputs.get("dataset_name") or inputs.get("processed_file") or "",
+            "accessed": datetime.now().astimezone().isoformat(timespec="microseconds") if accessed else old.get("accessed", ""),
             "pinned": old.get("pinned", False),
         }
         self._save_records(records)
 
     def show_project(self, project: Project) -> None:
-        imported = project.config.get("input", {}).get("original_file") or "None"
-        experiment=project.config.get("experiment",{}).get("name") or "Unknown"
-        dataset=project.config.get("input",{}).get("dataset_name") or project.config.get("input",{}).get("processed_file") or "Unknown"
-        self.details.setText(
-            f"Active project: {project.name}\nExperiment: {experiment}\nDataset: {dataset}\nFolder: {project.root}\nImported file: {imported}"
-        )
-        self.folder_button.setEnabled(True)
-        for button in (self.close_button,self.rename_button,self.copy_button,self.move_button,self.backup_button,self.audit_button):button.setEnabled(True)
+        self.active_path = str(project.root)
+        inputs = project.config.get("input", {})
+        values = (project.name, project.config.get("experiment", {}).get("name"),
+                  inputs.get("dataset_name") or inputs.get("processed_file"),
+                  self.active_path, inputs.get("original_file"))
+        for field, value in zip(self.active_fields.values(), values):
+            field.setText(str(value or "Not available"))
+            field.setToolTip(str(value or ""))
+            self.active_form.setRowVisible(field, True)
+        self.no_active.hide()
+        self._refresh_recent()
+
     def clear_project(self):
-        self.details.setText("No project is open.");self.folder_button.setEnabled(False)
-        for button in (self.close_button,self.rename_button,self.copy_button,self.move_button,self.backup_button,self.audit_button):button.setEnabled(False)
+        self.active_path = None
+        for field in self.active_fields.values():
+            self.active_form.setRowVisible(field, False)
+        self.no_active.show()
+        self._refresh_recent()
