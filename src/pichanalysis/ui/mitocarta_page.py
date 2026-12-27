@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView,QComboBox,QDoubleSpinBox,QFileD
 
 from ..core.database_manager import DatabaseManager
 from .protein_selection import ProteinSelection
-from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
+from .analysis_layout import DatabaseDescription, add_result_toolbar, compact_database_details, scrollable_configuration
 from .figure_preview import FigurePreview
 from .mitocarta_genes import MitoCartaGenes
 from ..core.mitocarta_analysis import (MissingMitoCartaOutputError,MitoCartaOutputs,MitoCartaParameters,MitoCartaTargetOutsideBackgroundError,export_mitocarta_artifact,list_mitocarta_runs,mitocarta_compartment_genes,mitocarta_gene_pathways,mitocarta_gene_subcompartments,mitocarta_pathway_genes,mitocarta_readiness,mitocarta_target_genes,read_mitocarta_outputs,run_mitocarta_analysis)
@@ -57,13 +57,13 @@ class MitoCartaPage(QWidget):
         genes_page=QWidget()
         genes_layout=QVBoxLayout(genes_page)
         genes_layout.addWidget(self.gene_view,4)
-        genes_layout.addWidget(gene_tabs,1)
+        self.gene_view.protein_panel.layout().addWidget(gene_tabs,1)
         gene_tabs.hide()
         self.gene_choice.setParent(genes_page)
         self.gene_choice.hide()
         self.gene_view.selected.connect(lambda key:self.gene_choice.setCurrentIndex(self.gene_choice.findData(key)))
         self.gene_choice.currentIndexChanged.connect(lambda index:gene_tabs.setVisible(index>=0))
-        self.gene_view.compartment_selected.connect(lambda value:self.sub_choice.setCurrentIndex(self.sub_choice.findData(value)))
+        self.gene_view.compartment_selected.connect(self._sync_frequency_compartment)
         self.sub_choice.currentIndexChanged.connect(self._sync_gene_compartment)
         self.gene_view.protein_requested.connect(lambda row:self.protein_requested.emit(row,self.outputs.metadata) if self.outputs else None)
         self.mapping=QTableWidget();self.unmapped=QTableWidget();self.ambiguous=QTableWidget()
@@ -82,7 +82,7 @@ class MitoCartaPage(QWidget):
             signal=table.cellClicked if table in (self.sub_frequency,self.path_frequency) else table.cellDoubleClicked
             signal.connect(lambda row,_column,t=table,k=key,c=choice,p=target_page:self._select_category(t,row,k,c,p))
         for button in (self.export_table,self.export_workbook,self.export_graph,self.open_folder):button.setEnabled(False);actions.addWidget(button)
-        outer=QVBoxLayout(self);outer.addWidget(QLabel("MitoCarta3.0 — Homo sapiens"));outer.addWidget(self.tabs,1);outer.addLayout(actions)
+        outer=QVBoxLayout(self);outer.addWidget(QLabel("MitoCarta3.0 — Homo sapiens"));outer.addWidget(self.tabs,1);add_result_toolbar(outer,self.tabs,actions,table_action=self.export_table,graph_action=self.export_graph)
         self.open_database.clicked.connect(self.open_database_requested);self.run_button.clicked.connect(self._emit_run);self.target.currentIndexChanged.connect(self._selection_changed);self.background.currentIndexChanged.connect(self._selection_changed);self.membership_filter.currentIndexChanged.connect(self._show_membership);self.sub_filter.currentIndexChanged.connect(self._show_sub_enrichment);self.path_filter.currentIndexChanged.connect(self._show_path_enrichment);self.gene_choice.currentIndexChanged.connect(self._show_gene_navigation);self.sub_choice.currentIndexChanged.connect(self._show_compartment_genes);self.path_choice.currentIndexChanged.connect(self._show_pathway_genes);self.graph_choice.currentIndexChanged.connect(self._show_graph);self.history.currentIndexChanged.connect(self._load_history);self.export_table.clicked.connect(self._export_current_table);self.export_workbook.clicked.connect(self._export_workbook);self.export_graph.clicked.connect(self._export_graph);self.open_folder.clicked.connect(self._open_results_folder)
 
     @staticmethod
@@ -206,9 +206,11 @@ class MitoCartaPage(QWidget):
         key=self.gene_choice.currentData();self._fill(self.gene_compartments,mitocarta_gene_subcompartments(self.outputs,key) if self.outputs and key else pd.DataFrame());self._fill(self.gene_pathways,mitocarta_gene_pathways(self.outputs,key) if self.outputs and key else pd.DataFrame())
     def _show_compartment_genes(self):self._fill(self.sub_genes,mitocarta_compartment_genes(self.outputs,self.sub_choice.currentData()) if self.outputs and self.sub_choice.currentData() else pd.DataFrame())
     def _sync_gene_compartment(self):
-        index=self.gene_view.compartment.findData(self.sub_choice.currentData())
-        if index>=0 and self.gene_view.compartment.currentIndex()!=index:
-            self.gene_view.compartment.setCurrentIndex(index)
+        self.gene_view.select_compartment(self.sub_choice.currentData())
+    def _sync_frequency_compartment(self, value):
+        index=self.sub_choice.findData(value)
+        if index>=0:
+            self.sub_choice.setCurrentIndex(index)
     def _select_category(self,table,row,key,choice,page):
         for column in range(table.columnCount()):
             header=table.horizontalHeaderItem(column)

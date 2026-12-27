@@ -4,6 +4,7 @@ Geometry, dragging and display filters never modify scientific CSV artifacts.
 """
 from __future__ import annotations
 from .compact_controls import ActionBar
+from .figure_preview import fullscreen_diagram
 from .dialog_folders import remembered_save
 
 import math
@@ -16,7 +17,7 @@ from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGraphicsEllipseItem, QGraphicsItem,
     QGraphicsLineItem, QGraphicsScene, QGraphicsTextItem, QGraphicsView,
-    QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
 VIEWER_NODE_LIMIT = 1500
@@ -103,7 +104,13 @@ class StringNetworkViewer(QWidget):
         actions = ActionBar()
         for button in (self.highlight_common, self.fit_button, self.zoom_in, self.zoom_out, self.reset_view, self.reset_layout_button, self.export_button): actions.addWidget(button)
         layout = QVBoxLayout(self); layout.addWidget(self.title); layout.addWidget(self.legend); layout.addLayout(controls)
-        layout.addWidget(self.message); layout.addWidget(self.view, 1); layout.addLayout(actions)
+        canvas = QSplitter()
+        canvas.addWidget(self.view)
+        fullscreen = QPushButton("Full Screen")
+        fullscreen.clicked.connect(lambda: fullscreen_diagram(canvas,self.view,
+                                   fit=self.fit_to_window,actual=self.view.resetTransform))
+        actions.addWidget(fullscreen)
+        layout.addWidget(self.message); layout.addWidget(canvas, 1); layout.addLayout(actions)
         self.layers.currentIndexChanged.connect(self.render); self.component.currentIndexChanged.connect(self.render)
         self.seed_focus.currentIndexChanged.connect(self.render); self.search.returnPressed.connect(self.search_node)
         self.show_labels.toggled.connect(self._toggle_labels); self.highlight_common.clicked.connect(self.highlight_common_nodes)

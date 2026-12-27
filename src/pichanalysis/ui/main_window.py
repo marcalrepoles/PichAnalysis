@@ -13,7 +13,7 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog, QInputDialog, QListWidget, QMainWindow, QMessageBox,
-    QScrollArea, QStackedWidget, QHBoxLayout, QWidget,
+    QScrollArea, QSizePolicy, QStackedWidget, QHBoxLayout, QWidget,
 )
 
 from ..core.column_mapping import load_mapping, save_mapping, validate_mapping
@@ -104,7 +104,10 @@ class MainWindow(QMainWindow):
         self.pages = QStackedWidget()
         for page in (self.project_page, self.data_page, self.analyses_page, self.database_manager_page,
                      self.protein_explorer_page, self.pathway_explorer_page, self.interaction_network_page, self.scientific_results_page, self.report_page, self.scripts_page):
-            if page is self.database_manager_page:
+            if page in (self.database_manager_page, self.analyses_page, self.pathway_explorer_page,
+                        self.interaction_network_page, self.protein_explorer_page):
+                if page is not self.database_manager_page:
+                    page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
                 self.pages.addWidget(page)
                 continue
             viewport = QScrollArea()

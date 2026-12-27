@@ -53,7 +53,7 @@ def size_scientific_headers(table):
         table.setHorizontalHeader(header)
         header.setSortIndicator(section, order)
     header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-    header.setStretchLastSection(True)
+    header.setStretchLastSection(False)
     for column in range(table.columnCount()):
         item = table.horizontalHeaderItem(column)
         if item:
@@ -75,3 +75,12 @@ def size_scientific_headers(table):
     first = table.horizontalHeaderItem(0)
     if table.columnCount() == 2 and first and first.text().casefold() == "metric":
         table.setColumnWidth(0, max(270, table.columnWidth(0)))
+        header.setStretchLastSection(True)
+    else:
+        candidates = {"name", "protein_name", "gene_symbol", "pathway", "pathway_name", "description"}
+        preferred = next((col for col in range(table.columnCount()) if table.horizontalHeaderItem(col)
+                          and table.horizontalHeaderItem(col).text().lower().replace(" ", "_") in candidates), None)
+        if preferred is not None:
+            spare = table.viewport().width() - header.length()
+            if spare > 0:
+                table.setColumnWidth(preferred, table.columnWidth(preferred) + spare)

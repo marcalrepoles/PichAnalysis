@@ -1,16 +1,20 @@
 """Resize figure previews independently of scientific figure exports."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout,
+    QDialog, QGraphicsItem, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 
 class ExpandedFigureView(QGraphicsView):
+    zoom_changed = Signal(float)
+
     def __init__(self, pixmap):
         super().__init__()
         self.setScene(QGraphicsScene(self))
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.fitting = True
         self.setPixmap(pixmap)
 
@@ -43,6 +47,7 @@ class ExpandedFigureView(QGraphicsView):
             scale = self.transform().m11()
             if scale > 8:
                 self.scale(8 / scale, 8 / scale)
+        self.zoom_changed.emit(self.transform().m11())
 
     def zoom(self, factor=None):
         self.fitting = False
@@ -54,11 +59,56 @@ class ExpandedFigureView(QGraphicsView):
         else:
             level = max(.01, min(old_scale * factor, 8))
             self.scale(level / old_scale, level / old_scale)
+        self.zoom_changed.emit(self.transform().m11())
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta and not self.sceneRect().isEmpty():
+            self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+            self.zoom(1.25 ** (delta / 120))
+            self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+            event.accept()
+        else:
+            super().wheelEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.fitting:
             self.fit()
+
+
+def fullscreen_diagram(splitter, view, *, fit=None, actual=None):
+    """Move the live scene temporarily, retaining its zoom and overlays."""
+    index = splitter.indexOf(view)
+    if index < 0:
+        return
+    sizes = splitter.sizes()
+    placeholder = QWidget()
+    splitter.replaceWidget(index, placeholder)
+    dialog = QDialog(splitter.window())
+    dialog.setWindowTitle("Pathway diagram")
+    layout = QVBoxLayout(dialog)
+    actions = QHBoxLayout()
+    for label, callback in (("Fit to Window", fit or view.fit), ("Actual Size", actual or (lambda: view.zoom())),
+                            ("Exit Full Screen", dialog.reject)):
+        button = QPushButton(label)
+        button.clicked.connect(callback)
+        actions.addWidget(button)
+    actions.addStretch()
+    layout.addLayout(actions)
+    layout.addWidget(view, 1)
+
+    def restore():
+        layout.removeWidget(view)
+        splitter.replaceWidget(index, view)
+        splitter.setSizes(sizes)
+        placeholder.deleteLater()
+        view.show()
+        dialog.deleteLater()
+
+    dialog.finished.connect(restore)
+    dialog.setModal(True)
+    dialog.showFullScreen()
 
 
 class FigurePreview(QLabel):

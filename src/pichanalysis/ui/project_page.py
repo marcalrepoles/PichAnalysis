@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QStyle, QToolButton, QVBoxLayout, QWidget
 
 from ..core.project import Project
 
@@ -19,7 +19,7 @@ class ProjectPage(QWidget):
         super().__init__()
         self.new_button = QPushButton("New project")
         self.open_button = QPushButton("Open existing project")
-        self.folder_button = QPushButton("Open project folder")
+        self.folder_button = self._icon_action("Open project folder", QStyle.StandardPixmap.SP_DirOpenIcon)
         self.close_button=QPushButton("Close project");self.rename_button=QPushButton("Rename project");self.copy_button=QPushButton("Copy project");self.move_button=QPushButton("Move project");self.backup_button=QPushButton("Create backup");self.restore_button=QPushButton("Restore backup");self.audit_button=QPushButton("Check project integrity")
         for button in (self.close_button,self.rename_button,self.copy_button,self.move_button,self.backup_button,self.audit_button):button.setEnabled(False)
         self.folder_button.setEnabled(False)
@@ -45,12 +45,13 @@ class ProjectPage(QWidget):
         self.recent = QListWidget()
         layout.addWidget(self.recent, 1)
         actions = ActionBar()
-        for label, handler in (
-            ("Pin / unpin", self._toggle_pin),
-            ("Remove from list", self._forget_selected),
-            ("Locate moved project", self._locate_selected),
-        ):
-            button = QPushButton(label)
+        self.pin_button = self._icon_action("Pin recent project")
+        self.pin_button.setText("📌")
+        self.pin_button.setCheckable(True)
+        remove = self._icon_action("Remove from recent projects", QStyle.StandardPixmap.SP_TrashIcon)
+        locate = self._icon_action("Locate moved project", QStyle.StandardPixmap.SP_DirOpenIcon)
+        self.recent_actions = (self.pin_button, remove, locate)
+        for button, handler in zip(self.recent_actions, (self._toggle_pin, self._forget_selected, self._locate_selected)):
             button.clicked.connect(handler)
             actions.addWidget(button)
         actions.addStretch()
@@ -59,7 +60,29 @@ class ProjectPage(QWidget):
             lambda item: self.recent_open_requested.emit(item.data(Qt.ItemDataRole.UserRole))
         )
         self.settings = QSettings("PichAnalysis", "PichAnalysis")
+        self.recent.itemSelectionChanged.connect(self._sync_recent_actions)
         self._refresh_recent()
+
+    def _icon_action(self, label, standard_icon=None):
+        button = QToolButton()
+        button.setToolTip(label)
+        button.setAccessibleName(label)
+        if standard_icon is not None:
+            button.setIcon(self.style().standardIcon(standard_icon))
+        side = max(button.sizeHint().width(), button.sizeHint().height())
+        button.setFixedSize(side, side)
+        return button
+
+    def _sync_recent_actions(self):
+        path = self._selected_path()
+        record = self._records().get(path)
+        for button in self.recent_actions:
+            button.setEnabled(record is not None)
+        pinned = bool(record and record.get("pinned"))
+        self.pin_button.setChecked(pinned)
+        label = "Unpin recent project" if pinned else "Pin recent project"
+        self.pin_button.setToolTip(label)
+        self.pin_button.setAccessibleName(label)
 
     def _records(self):
         try:
@@ -76,6 +99,7 @@ class ProjectPage(QWidget):
         self._refresh_recent()
 
     def _refresh_recent(self):
+        selected = self._selected_path()
         self.recent.clear()
         ordered = sorted(self._records().items(), key=lambda pair: (
             pair[1].get("pinned", False), pair[1].get("accessed", "")
@@ -88,6 +112,9 @@ class ProjectPage(QWidget):
             )
             item.setData(Qt.ItemDataRole.UserRole, path)
             self.recent.addItem(item)
+            if path == selected:
+                self.recent.setCurrentItem(item)
+        self._sync_recent_actions()
 
     def _selected_path(self):
         item = self.recent.currentItem()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 from .compact_controls import ActionBar
+from .analysis_layout import scrollable_configuration
 from .dialog_folders import remembered_directory
 from pathlib import Path
 import pandas as pd
@@ -34,12 +35,23 @@ class InteractionNetworkPage(QWidget):
         form.addRow("Evidence sources",filters);form.addRow("Minimum native STRING score",self.score);form.addRow("Maximum nodes",self.max_nodes);form.addRow("Maximum interactions",self.max_edges)
         overlay_row=QHBoxLayout();overlay_row.addWidget(self.overlay_type);overlay_row.addWidget(self.overlay_table);overlay_row.addWidget(self.apply_overlay);form.addRow("Experimental overlay",overlay_row)
         actions = ActionBar()
-        for button in (self.build,self.expand,self.remove,self.open_protein,self.export):actions.addWidget(button)
+        for button in (self.expand,self.remove,self.open_protein,self.export):actions.addWidget(button)
         actions.addStretch()
-        self.status=QLabel("No network loaded.");self.status.setWordWrap(True);self.viewer=StringNetworkViewer();self.details=QTableWidget();tabs=QTabWidget();tabs.addTab(self.viewer,"Network");tabs.addTab(self.details,"Selected evidence")
+        self.status=QLabel("No network loaded.");self.status.setWordWrap(True);self.viewer=StringNetworkViewer();self.details=QTableWidget()
         self.progress=QProgressBar();self.progress.setRange(0,0);self.progress.hide()
-        layout=QVBoxLayout(self);layout.addLayout(form);layout.addLayout(actions);layout.addWidget(self.status);layout.addWidget(self.progress);layout.addWidget(tabs,1)
+        config=QWidget();configuration=QVBoxLayout(config);configuration.addLayout(form)
+        network=QWidget();network_layout=QVBoxLayout(network)
+        network_layout.addLayout(actions);network_layout.addWidget(self.viewer,1)
+        self.tabs=QTabWidget()
+        self.tabs.addTab(scrollable_configuration(config,self.build),"Configuration")
+        self.tabs.addTab(network,"Network")
+        self.tabs.addTab(self.details,"Selected evidence")
+        layout=QVBoxLayout(self);layout.addWidget(self.status);layout.addWidget(self.progress);layout.addWidget(self.tabs,1)
         self.build.clicked.connect(self._build);self.expand.clicked.connect(self._expand);self.remove.clicked.connect(self._remove);self.open_protein.clicked.connect(self._open);self.export.clicked.connect(self._export);self.viewer.node_selected.connect(self._node);self.viewer.edge_selected.connect(self._edge);self.overlay_type.currentTextChanged.connect(self._refresh_overlays);self.apply_overlay.clicked.connect(self._apply_overlay)
+        self.seeds.textChanged.connect(self._update_build_button)
+        for box in (self.string_physical,self.string_functional,self.biogrid_physical,self.biogrid_genetic):
+            box.toggled.connect(self._update_build_button)
+        self._update_build_button()
     def set_project(self,project):
         self.project=project;settings=project.config.get("interaction_network_explorer",{}) if project else {}
         self.score.setValue(int(settings.get("minimum_string_score",400)));self.max_nodes.setValue(int(settings.get("max_nodes",500)));self.max_edges.setValue(int(settings.get("max_edges",2000)));self.seeds.setText(", ".join(settings.get("seeds",[])))
@@ -67,6 +79,12 @@ class InteractionNetworkPage(QWidget):
         source=OverlaySource(self.overlay_type.currentText(),item["run_id"],item["project"],item["relative_path"],"explicit",context={"experiment":item["experiment"],"dataset":item["dataset"]},**fields);apply_experimental_overlay(self.network,load_frozen_table(Path(item["path"]),self.project.root),source);self._render();self._persist()
     def _sources(self):return tuple(name for name,box in (("string_physical",self.string_physical),("string_functional",self.string_functional),("biogrid_physical",self.biogrid_physical),("biogrid_genetic",self.biogrid_genetic)) if box.isChecked())
     def _builder(self):return InteractionNetworkBuilder(self.manager,self.max_nodes.value(),self.max_edges.value())
+    def _update_build_button(self):
+        ready=bool(self.seeds.text().strip(" ,;\t\r\n") and self._sources())
+        self.build.setEnabled(ready and self.worker is None)
+        if self.worker is None and self.network is None:
+            self.status.setText("Ready to build the network from installed snapshots." if ready else
+                                "Enter a protein identifier and select at least one evidence source.")
     def _build(self):
         if self.is_running():
             return
@@ -83,7 +101,7 @@ class InteractionNetworkPage(QWidget):
         self.worker.start()
     def _build_finished(self):
         self.worker=None
-        self.build.setEnabled(True)
+        self._update_build_button()
         self.progress.hide()
     def _loaded(self,network):self.network=network;self._render();self._persist();self.status.setText(f"{len(network.nodes)} nodes and {len(network.edges)} unique interacting pairs. Individual evidence records remain separate.")
     def _failed(self,message):self.status.setText(message);QMessageBox.warning(self,"Network construction failed",message)
@@ -94,6 +112,7 @@ class InteractionNetworkPage(QWidget):
         node_frame=pd.DataFrame(nodes);edge_frame=pd.DataFrame(edges,columns=("protein_a","protein_b","combined_score"));metrics=pd.DataFrame({"string_protein_id":node_frame.string_protein_id,"component_id":0})
         empty=pd.DataFrame(columns=["string_protein_id"]);return {"metadata":{"network_type":"evidence-preserving","combined_score_threshold":self.score.value(),"max_hop":1},"tables":{"expanded_nodes":node_frame,"expanded_edges":edge_frame,"node_metrics":metrics,"hubs":empty,"seeds":node_frame[node_frame.hop_level.eq(0)],"common_direct_neighbors":empty}}
     def _render(self):
+        self.tabs.setCurrentIndex(1)
         self.viewer.load_outputs(self._outputs())
         for node_id,item in self.viewer.node_items.items():
             states=list(self.network.nodes[node_id].experimental.values())

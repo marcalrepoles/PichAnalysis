@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..core.database_manager import DatabaseManager
 from .protein_selection import ProteinSelection
-from .analysis_layout import DatabaseDescription, collapse_form, compact_database_details, scrollable_configuration
+from .analysis_layout import DatabaseDescription, add_result_toolbar, collapse_form, compact_database_details, scrollable_configuration
 from .figure_preview import FigurePreview
 from ..core.string_analysis import (
     StringExpansionLimitError, StringParameters, StringTargetOutsideBackgroundError,
@@ -96,7 +96,7 @@ class StringPage(QWidget):
         self.export_table=QPushButton("Export current table...");self.export_workbook=QPushButton("Export workbook...");self.export_graph=QPushButton("Export graph...");self.export_network_data=QPushButton("Export network data...");self.open_results=QPushButton("Open STRING results folder")
         actions = ActionBar()
         for widget in (self.export_table,self.export_workbook,self.export_graph,self.export_network_data,self.open_results):actions.addWidget(widget)
-        outer=QVBoxLayout(self);outer.addWidget(QLabel("STRING — Homo sapiens"));outer.addWidget(self.tabs,1);outer.addLayout(actions)
+        outer=QVBoxLayout(self);outer.addWidget(QLabel("STRING — Homo sapiens"));outer.addWidget(self.tabs,1);add_result_toolbar(outer,self.tabs,actions,table_action=self.export_table,graph_action=self.export_graph)
         self.open_database.clicked.connect(self.open_database_requested)
         self.target.currentIndexChanged.connect(self._selection_changed);self.manual.itemSelectionChanged.connect(self._selection_changed)
         self.threshold_preset.currentIndexChanged.connect(self._threshold_changed);self.custom_threshold.valueChanged.connect(self._threshold_changed)

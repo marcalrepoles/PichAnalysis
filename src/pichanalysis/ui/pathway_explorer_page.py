@@ -1,6 +1,7 @@
 """Project-scoped, local-only multi-source Pathway Explorer."""
 from __future__ import annotations
 from .compact_controls import ActionBar
+from .figure_preview import fullscreen_diagram
 from .dialog_folders import remembered_save
 from .scientific_table import scientific_item, size_scientific_headers
 from pathlib import Path
@@ -144,13 +145,34 @@ class PathwayCard(QWidget):
         layout.addLayout(controls);layout.addWidget(self.legend)
         splitter=QSplitter();self.diagram_panel=QSplitter();self.view=PathwayGraphicsView();self.comparison_view=PathwayGraphicsView();self.diagram_panel.addWidget(self.view);self.diagram_panel.addWidget(self.comparison_view);self.comparison_view.hide();splitter.addWidget(self.diagram_panel)
         panels=QTabWidget();self.info=QLabel();self.info.setWordWrap(True);self.component_page=QWidget();component_layout=QVBoxLayout(self.component_page);self.component_filter=QLineEdit();self.component_filter.setPlaceholderText("Filter documented components");self.open_protein=QPushButton("Open selected protein in Protein Explorer");self.components=QTableWidget();self.components.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection);component_layout.addWidget(self.component_filter);component_layout.addWidget(self.open_protein);component_layout.addWidget(self.components);self.details=QLabel("Select a component or graphical element.");self.details.setWordWrap(True);self.relations=QTableWidget();self.reactions=QTableWidget();self.hierarchy=QTableWidget()
-        panels.addTab(self.info,"Pathway Information");panels.addTab(self.component_page,"Components");panels.addTab(self.hierarchy,"Hierarchy");panels.addTab(self.relations,"Relations");panels.addTab(self.reactions,"Reactions");panels.addTab(self.details,"Selected Entity");splitter.addWidget(panels);splitter.setStretchFactor(0,3);splitter.setStretchFactor(1,2);layout.addWidget(splitter)
-        self.view.show_model(model);self._populate();self.zoom_in.clicked.connect(lambda:self.view.zoom(1.25));self.zoom_out.clicked.connect(lambda:self.view.zoom(.8));self.fit.clicked.connect(self.view.fit);self.reset.clicked.connect(self.view.reset_view)
+        panels.addTab(self.info,"Pathway Information");panels.addTab(self.component_page,"Components");panels.addTab(self.hierarchy,"Hierarchy");panels.addTab(self.relations,"Relations");panels.addTab(self.reactions,"Reactions");panels.addTab(self.details,"Selected Entity");splitter.addWidget(panels);splitter.setStretchFactor(0,3);splitter.setStretchFactor(1,2);layout.addWidget(splitter,1)
+        show_details = QPushButton("Hide details")
+        show_details.setCheckable(True)
+        show_details.setChecked(True)
+        show_details.toggled.connect(panels.setVisible)
+        show_details.toggled.connect(lambda visible:show_details.setText("Hide details" if visible else "Show details"))
+        controls.addWidget(show_details)
+        fullscreen = QPushButton("Full Screen")
+        fullscreen.clicked.connect(lambda:fullscreen_diagram(splitter,self.diagram_panel,
+                                   fit=self._fit_diagrams,actual=self._reset_diagrams))
+        controls.addWidget(fullscreen)
+        self.view.show_model(model);self._populate();self.zoom_in.clicked.connect(lambda:self.view.zoom(1.25));self.zoom_out.clicked.connect(lambda:self.view.zoom(.8));self.fit.clicked.connect(self._fit_diagrams);self.reset.clicked.connect(self._reset_diagrams)
         self.view.element_selected.connect(self.select_graphic);self.components.cellClicked.connect(self.select_component);self.component_filter.textChanged.connect(self.filter_components)
         if pathway_opener:self.hierarchy.cellDoubleClicked.connect(lambda row,_:pathway_opener(PathwayRef(model.reference.source,self.hierarchy.item(row,1).text(),model.reference.organism_code,model.reference.tax_id,model.reference.snapshot_id,model.reference.project_context,model.reference.experimental_context)))
         if protein_opener:self.open_protein.clicked.connect(lambda:protein_opener(self.model,self.components.item(self.components.currentRow(),0).data(Qt.ItemDataRole.UserRole)) if self.components.currentRow()>=0 else None)
         else:self.open_protein.setEnabled(False)
         self.layers=[];self.overlay_enabled.toggled.connect(self._apply_layers);self.opacity.valueChanged.connect(self._apply_layers);self.mode.currentIndexChanged.connect(self._apply_layers);self.export_overlay_button.clicked.connect(self._export_overlay)
+
+    def _fit_diagrams(self):
+        self.view.fit()
+        if self.comparison_view.isVisible():
+            self.comparison_view.fit()
+
+    def _reset_diagrams(self):
+        self.view.reset_view()
+        if self.comparison_view.isVisible():
+            self.comparison_view.reset_view()
+
     def set_layers(self,layers):
         self.layers=list(layers)
         if len(self.layers)==2 and all(item.legend.get("kind")=="diverging" for item in self.layers) and self.layers[0].context.get("scale")==self.layers[1].context.get("scale"):

@@ -125,17 +125,24 @@ def test_mitocarta_gene_filter_preserves_multiple_documented_locations(tmp_path)
         "gene_symbol":["A","B"],"ncbi_gene_id":[1,2],"is_mitocarta":[True,True]})
     mapping=membership.assign(uniprot_accession=["P12345-2","Q12345"],protein_name=["Alpha","Beta"])
     outputs=SimpleNamespace(run_root=tmp_path,metadata={"run_id":"A"},membership=membership,mapping=mapping,
-        subcompartment_frequency=pd.DataFrame({"Subcompartment":["Matrix","MIM","Unknown"],"Genes":["A","A","B"]}),
+        subcompartment_frequency=pd.DataFrame({"Subcompartment":["Matrix","mitochondrial matrix","MIM","Unknown"],"Genes":["A","A","A","B"]}),
         pathway_frequency=pd.DataFrame({"MitoPathway":["P1","P2"],"Genes":["A","B"]}))
     page=MitoCartaGenes()
     page.set_outputs(outputs)
     assert page.table.rowCount()==2
     page.regions[-1][0].click()
-    assert page.compartment.currentData()=="Matrix" and page.table.rowCount()==1
+    assert page.compartment.currentText()=="Matrix" and page.table.rowCount()==1
+    assert "1 of 2 unique MitoCarta genes" in page.counts.text()
+    assert "(50.0%)" in page.counts.text()
     page.table.selectRow(0)
     assert page.details.text().startswith("A | MIM, Matrix")
     assert page.regions[-1][0].text().startswith("✓") and page.regions[-2][0].text().startswith("✓")
     assert "Unknown" in page.unplaced.text()
+    page.select_compartment("Unknown")
+    assert page.table.rowCount()==1 and page.table.item(0,0).text()=="B"
+    assert all(item.opacity()==1 for item in page.diagram.regions)
+    page.all_proteins.click()
+    assert page.table.rowCount()==2
 
 
 def test_export_folders_are_independent(tmp_path,monkeypatch):

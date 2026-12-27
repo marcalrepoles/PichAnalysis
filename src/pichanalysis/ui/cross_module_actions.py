@@ -3,19 +3,28 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QLabel, QPushButton, QTableWidget
 from .compact_controls import ActionBar
+from .analysis_layout import bind_result_actions
+from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
 
 def _add_result_action(page, button, hint):
     if not hasattr(page, "_result_action_bar"):
         layout = page.layout()
-        bar = layout.itemAt(layout.count()-1).layout() if layout.count() else None
-        if not isinstance(bar, ActionBar):
-            bar = ActionBar()
-            layout.addLayout(bar)
-        page._result_action_bar = bar
+        panel = QWidget()
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        page._result_action_bar = ActionBar()
+        panel_layout.addLayout(page._result_action_bar)
+        layout.addWidget(panel)
+        page._result_action_panel = panel
+        for name in ("sections", "stage_tabs", "tabs"):
+            tabs = getattr(page, name, None)
+            if isinstance(tabs, QTabWidget):
+                page._refresh_result_actions = bind_result_actions(tabs, panel)
+                break
     page._result_action_bar.addWidget(button)
     hint.hide()
-    page.layout().addWidget(hint)
+    page._result_action_panel.layout().addWidget(hint)
 
 
 def _action_feedback(hint, text=""):

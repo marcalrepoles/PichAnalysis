@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
     QProgressBar, QPushButton, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget)
 
-from .analysis_layout import DatabaseDescription, compact_database_details, frozen_enrichment_note, scrollable_configuration
+from .analysis_layout import DatabaseDescription, add_result_toolbar, compact_database_details, frozen_enrichment_note, scrollable_configuration
 from ..core.mtdna_analysis import (MtdnaParameters, list_mtdna_runs, map_mtdna_experiment,
     read_mtdna_outputs, run_mtdna_analysis)
 
@@ -119,7 +119,7 @@ class MtdnaPage(QWidget):
         for button in (self.export_table,self.export_workbook,self.export_graph,self.export_evidence,self.open_results):
             actions.addWidget(button)
         outer = QVBoxLayout(self); outer.addWidget(QLabel("mtDNA Evidence — Homo sapiens"))
-        outer.addWidget(self.tabs,1); outer.addLayout(actions)
+        outer.addWidget(self.tabs,1); add_result_toolbar(outer,self.tabs,actions,table_action=self.export_table,graph_action=self.export_graph)
         self.open_database.clicked.connect(self.open_database_requested)
         self.run_button.clicked.connect(lambda:self.run_requested.emit(self.parameters()))
         self.target.currentIndexChanged.connect(self._selection_changed)

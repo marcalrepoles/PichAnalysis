@@ -5,7 +5,7 @@ from datetime import datetime
 from html import escape
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from ..core.resources import analysis_graphs
 
 
@@ -102,15 +102,47 @@ def compact_database_details(layout, details, manage, name):
 def scrollable_configuration(content: QWidget, run_button: QWidget) -> QWidget:
     """Keep the run action visible while configuration controls scroll."""
     page = QWidget()
+    page.setProperty("analysisConfiguration", True)
     layout = QVBoxLayout(page)
     layout.setContentsMargins(0, 0, 0, 0)
     scroll = QScrollArea(page)
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    content.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
+    content.layout().setSpacing(6)
+    scroll.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
     scroll.setWidget(content)
     layout.addWidget(scroll, 1)
     layout.addWidget(run_button, 0, Qt.AlignmentFlag.AlignLeft)
     return page
+
+
+def bind_result_actions(tabs, toolbar):
+    """Keep configuration and history free of controls for result artifacts."""
+    def update(index):
+        page = tabs.widget(index)
+        toolbar.setVisible(page is not None and not page.property("analysisConfiguration")
+                           and not page.property("hideResultActions")
+                           and tabs.tabText(index) != "History")
+
+    tabs.currentChanged.connect(update)
+    update(tabs.currentIndex())
+    return update
+
+
+def add_result_toolbar(layout, tabs, actions, *, table_action=None, graph_action=None):
+    toolbar = QWidget()
+    toolbar.setLayout(actions)
+    layout.addWidget(toolbar)
+    bind_result_actions(tabs, toolbar)
+    def update_artifacts(index):
+        graphs = tabs.tabText(index) in {"Graphs", "Plots"}
+        if table_action is not None:
+            table_action.setVisible(not graphs)
+        if graph_action is not None:
+            graph_action.setVisible(graphs)
+    tabs.currentChanged.connect(update_artifacts)
+    update_artifacts(tabs.currentIndex())
 
 
 def collapse_form(group, form):

@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
 
 from ..core.database_manager import DatabaseManager
 from .protein_selection import ProteinSelection
-from .analysis_layout import DatabaseDescription, compact_database_details, scrollable_configuration
-from .figure_preview import ExpandedFigureView, FigurePreview
+from .analysis_layout import DatabaseDescription, add_result_toolbar, compact_database_details, scrollable_configuration
+from .figure_preview import ExpandedFigureView, FigurePreview, fullscreen_diagram
 from ..core.organism import get_organism
 from ..core.project import Project
 from ..core.r_runtime import RRuntime
@@ -170,14 +170,23 @@ class ReactomePage(QWidget):
         self.diagram_status.setWordWrap(True)
         self.diagram_image = ExpandedFigureView(QPixmap())
         self.diagram_image.setText("No local diagram is available.")
-        diagram_split = QSplitter(Qt.Orientation.Vertical)
+        diagram_split = QSplitter(Qt.Orientation.Horizontal)
         diagram_split.addWidget(self.diagram_image)
         diagram_split.addWidget(self.pathway_members)
         diagram_split.setStretchFactor(0, 4)
         diagram_split.setStretchFactor(1, 1)
+        self.pathway_members.hide()
         self.diagram_open = QPushButton("Open pathway diagram"); self.diagram_fit = QPushButton("Fit to Window"); self.diagram_actual = QPushButton("Actual Size"); self.diagram_zoom_out = QPushButton("Zoom Out"); self.diagram_zoom_in = QPushButton("Zoom In"); self.diagram_export = QPushButton("Export Reactome Diagram...")
         diagram_actions = ActionBar()
         for button in (self.diagram_open,self.diagram_fit,self.diagram_actual,self.diagram_zoom_out,self.diagram_zoom_in,self.diagram_export): diagram_actions.addWidget(button)
+        members = QPushButton("Show pathway members")
+        members.setCheckable(True)
+        members.toggled.connect(self.pathway_members.setVisible)
+        members.toggled.connect(lambda show: members.setText("Hide pathway members" if show else "Show pathway members"))
+        fullscreen = QPushButton("Full Screen")
+        fullscreen.clicked.connect(lambda: fullscreen_diagram(diagram_split, self.diagram_image))
+        diagram_actions.addWidget(members)
+        diagram_actions.addWidget(fullscreen)
         pathway_layout.addWidget(self.diagram_status); pathway_layout.addLayout(diagram_actions); pathway_layout.addWidget(diagram_split, 1)
         attribution = QLabel("Reactome pathway diagrams — © Reactome, licensed under CC BY 4.0."); attribution.setWordWrap(True); pathway_layout.addWidget(attribution)
 
@@ -238,7 +247,7 @@ class ReactomePage(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Reactome — Homo sapiens"))
         layout.addWidget(self.tabs, 1)
-        layout.addLayout(actions)
+        add_result_toolbar(layout,self.tabs,actions,table_action=self.export_table,graph_action=self.export_graph)
 
         self.open_database.clicked.connect(self.open_database_requested)
         self.run_button.clicked.connect(self._emit_run)
