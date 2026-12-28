@@ -63,6 +63,16 @@ class GOPage(QWidget):
         self.run_button.clicked.connect(self._emit_run); self.table_picker.currentIndexChanged.connect(self._load_table); self.table.currentCellChanged.connect(self._show_detail); self.graph_picker.currentIndexChanged.connect(self._show_graph)
         self.export_table.clicked.connect(lambda:self.export_table_requested.emit(str(self.table_picker.currentData() or ""))); self.export_workbook.clicked.connect(self.export_workbook_requested); self.export_graph.clicked.connect(lambda:self.export_graph_requested.emit(str(self.graph_picker.currentData() or ""))); self.open_folder.clicked.connect(self.open_folder_requested)
 
+    def clear_results(self):
+        self.outputs = None
+        self.source.setText("GO source for this run: —")
+        self.summary.setText("No results available.")
+        self.table_picker.clear()
+        self.table.setRowCount(0)
+        self.detail.clear()
+        self.graph_picker.clear()
+        self.graph.setText("No graph available.")
+
     def set_project(self,project:Project|None)->None:
         self.project=project; self.target.clear(); self.background.clear(); self.history.clear()
         self.manual_rows.load_catalog(project)

@@ -143,6 +143,14 @@ class GSEAPage(QWidget):
         self.tabs.addTab(comparison, "GSEA comparison")
         outer = QVBoxLayout(self); outer.addWidget(self.tabs)
 
+    def clear_results(self):
+        self.current = self.comparison_root = None
+        for table in (self.result_table, self.preview_table, self.excluded_table, self.member_table, self.compare_table):
+            table.setRowCount(0)
+        self.summary.setText("Select a differential run and review the ranking before execution.")
+        self.members.setText("Select a gene set to inspect its members and leading edge.")
+        self.compare_note.setText("Comparison is stored in the currently open project.")
+
     def set_project(self, project):
         self.project = project; self.current = None
         self.run_choice.clear(); self.history.clear()

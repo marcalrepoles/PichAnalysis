@@ -12,7 +12,7 @@ import pandas as pd
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
-    QFileDialog, QInputDialog, QListWidget, QMainWindow, QMessageBox,
+    QFileDialog, QInputDialog, QMainWindow, QMessageBox,
     QScrollArea, QSizePolicy, QStackedWidget, QHBoxLayout, QWidget,
 )
 
@@ -40,6 +40,7 @@ from ..core.r_runtime import RRuntime
 from ..core.resources import r_script, r_scripts_dir
 from ..version import __version__
 from .analyses_page import AnalysesPage
+from .navigation_icons import SectionSidebar
 from .consolidated_report_page import ConsolidatedReportPage
 from .data_page import DataPage
 from .database_manager_page import DatabaseManagerPage
@@ -98,9 +99,13 @@ class MainWindow(QMainWindow):
         self.scripts_page = ScriptsPage(r_scripts_dir(required=False), self.runtime)
         self.scripts_page.selection_changed.connect(self.statusBar().showMessage)
         self.statusBar().showMessage(self.scripts_page.selection_status.text())
-        self.navigation = QListWidget()
-        self.navigation.addItems(["Project", "Data", "Analyses", "Database Manager", "Protein Explorer", "Pathway Explorer", "Network Explorer", "Scientific Results", "Reports", "Scripts / Logs"])
-        self.navigation.setFixedWidth(170)
+        self.sidebar = SectionSidebar((
+            ("Project", "folder-open"), ("Data", "table"), ("Analyses", "layout-grid"),
+            ("Database Manager", "database"), ("Protein Explorer", "search"),
+            ("Pathway Explorer", "workflow"), ("Network Explorer", "share-2"),
+            ("Scientific Results", "chart-column"), ("Reports", "file-text"), ("Scripts / Logs", "code"),
+        ))
+        self.navigation = self.sidebar.navigation
         self.pages = QStackedWidget()
         for page in (self.project_page, self.data_page, self.analyses_page, self.database_manager_page,
                      self.protein_explorer_page, self.pathway_explorer_page, self.interaction_network_page, self.scientific_results_page, self.report_page, self.scripts_page):
@@ -117,7 +122,7 @@ class MainWindow(QMainWindow):
             self.pages.addWidget(viewport)
         container = QWidget()
         layout = QHBoxLayout(container)
-        layout.addWidget(self.navigation)
+        layout.addWidget(self.sidebar)
         layout.addWidget(self.pages, 1)
         self.setCentralWidget(container)
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
@@ -225,8 +230,7 @@ class MainWindow(QMainWindow):
                 self.analyses_page.experiment_comparison_page._display(experiment_comparison.load_run(self.project,comparison_id))
                 panel=self.analyses_page.experiment_comparison_page.functional.panels[functional_module]
                 panel._display(functional_comparison.load_functional(self.project,comparison_id,functional_module,run_id))
-                self.analyses_page.module_tabs.setCurrentWidget(self.analyses_page.experiment_comparison_page)
-                self.analyses_page.experiment_comparison_page.tabs.setCurrentWidget(self.analyses_page.experiment_comparison_page.functional)
+                self.analyses_page.module_tabs.open("Functional comparison")
                 self.analyses_page.experiment_comparison_page.functional.tabs.setCurrentWidget(panel)
             except Exception as error:QMessageBox.warning(self,"Historical functional comparison unavailable",str(error))
             return
@@ -423,6 +427,7 @@ class MainWindow(QMainWindow):
     def _close_project(self):
         if not self.project:return
         self.logger.info("Project closed");self.project=None;self.runtime.set_project(None);self._configure_log();self.project_page.clear_project();self._set_project_enabled(False);self.navigation.setCurrentRow(0)
+        self.analyses_page.set_project(None)
     def _rename_project(self):
         if not self.project:return
         name,ok=QInputDialog.getText(self,"Rename project","New project name:",text=self.project.name)
@@ -462,6 +467,9 @@ class MainWindow(QMainWindow):
     def _import_data(self) -> None:
         if not self.project:
             return
+        if self._operation_in_progress():
+            QMessageBox.information(self, "Operation in progress", "Wait for the current operation before importing data.")
+            return
         filename, _ = remembered_file(
             self, "dataset_import", "Import table", "", "Tables (*.xlsx *.csv *.tsv)"
         )
@@ -484,6 +492,7 @@ class MainWindow(QMainWindow):
             self.project_page.show_project(self.project)
             self.project_page.remember_project(self.project)
             self.logger.info("Import completed: %s", result.original_path.name)
+            self.analyses_page.set_project(self.project)
             self.navigation.setCurrentRow(1)
         except (ImportError, ProjectError) as error:
             self.logger.exception("Import error")

@@ -101,6 +101,16 @@ class InterProPfamPage(QWidget):
     def _page(*widgets):page=QWidget();layout=QVBoxLayout(page);[layout.addWidget(x) for x in widgets];return page
     def _toggle_advanced(self,value):
         for child in self.advanced.findChildren(QWidget):child.setVisible(value)
+    def clear_results(self):
+        self.outputs = None
+        for table in tuple(self._frames):
+            table.setRowCount(0)
+        self._frames.clear()
+        for picker in (self.graph_choice, self.protein, self.interpro_feature, self.pfam_feature):
+            picker.clear()
+        self.graph_preview.setText("No plots are available for this run.")
+        self.history_status.clear()
+
     def set_project(self,project):self.project=project;self.outputs=None;self._populate_sets();self._populate_targets();self._populate_manual();self._selection_changed();self._refresh_history()
     def _populate_sets(self):
         self.annotation_set.clear()

@@ -84,6 +84,16 @@ class PresencePage(QWidget):
         self.export_graph.clicked.connect(lambda: self.export_graph_requested.emit(str(self.graph_picker.currentData() or "")))
         self.open_graphs.clicked.connect(self.open_graphs_requested)
 
+    def clear_results(self) -> None:
+        self.outputs = None
+        self.summary.setText("No results available.")
+        self.filter.clear()
+        self.filter.addItem("All")
+        self.table.setRowCount(0)
+        self.detail.clear()
+        self.graph_picker.clear()
+        self.graph_image.setText("No graph available.")
+
     def set_project(self, project: Project | None) -> None:
         self.project=project; self.quant_type.clear()
         if project: self.quant_type.addItems(quantification_types(project))

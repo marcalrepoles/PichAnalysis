@@ -3,10 +3,11 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QApplication, QComboBox, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QComboBox,
     QListWidget, QListWidgetItem, QAbstractItemView)
 
 from pichanalysis.ui.analyses_page import AnalysesPage
+from pichanalysis.ui.protein_selection import ProteinSelection
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -23,12 +24,14 @@ def test_handoff_preloads_target_without_starting_analysis(tmp_path, monkeypatch
         else "Manual selection")
     manual_list = QListWidget()
     manual_list.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+    selector = ProteinSelection()
     for value in (1, 2, 3):
         item = QListWidgetItem(str(value))
         item.setData(Qt.ItemDataRole.UserRole, value)
         manual_list.addItem(item)
-    page = SimpleNamespace(target=target, manual_rows=QLineEdit(),
-        manual=QLineEdit() if destination == "kegg" else manual_list)
+        selector.addItem(QListWidgetItem(item))
+    page = SimpleNamespace(target=target, manual_rows=selector,
+        manual=selector if destination == "kegg" else manual_list)
     tab_calls = []
     tabs = SimpleNamespace(setCurrentWidget=tab_calls.append)
     parent = SimpleNamespace(project=SimpleNamespace(root=tmp_path), module_tabs=tabs,
@@ -47,9 +50,9 @@ def test_handoff_preloads_target_without_starting_analysis(tmp_path, monkeypatch
     assert tab_calls == [page]
     assert target.currentData() in {"manual", "Manual selection"}
     if destination == "go":
-        assert page.manual_rows.text() == "1"
+        assert list(page.manual_rows.source_rows()) == rows
     elif destination == "kegg":
-        assert page.manual.text() == "2"
+        assert list(page.manual.source_rows()) == rows
     else:
         assert sorted(item.data(Qt.ItemDataRole.UserRole)
             for item in page.manual.selectedItems()) == rows

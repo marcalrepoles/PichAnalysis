@@ -1,0 +1,3 @@
+Lucide icons, vendored unchanged from https://github.com/lucide-icons/lucide/tree/d12716834ef2abe45c351e72f023ab69b6738fe2/icons
+See LICENSE for ISC and applicable Feather MIT notices.
+fingerprint.svg uses the upstream fingerprint icon at https://raw.githubusercontent.com/lucide-icons/lucide/d12716834ef2abe45c351e72f023ab69b6738fe2/icons/fingerprint-pattern.svg.

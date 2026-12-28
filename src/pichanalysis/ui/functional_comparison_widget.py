@@ -106,6 +106,9 @@ class ModulePanel(QWidget):
         self.project = project
         self.comparison_run_id = comparison_run_id
         self.loaded = None
+        for view in self.views.values():
+            view.set_frame(pd.DataFrame())
+        self.graph.setText("No comparison figure.")
         self.unit.clear()
         self.run_a.clear()
         self.run_b.clear()

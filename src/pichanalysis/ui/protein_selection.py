@@ -17,13 +17,13 @@ class ProteinSelection(QWidget):
         self.search.setPlaceholderText("Search protein identifiers or names")
         self.items = QListWidget()
         self.items.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
-        self.count = QLabel()
+        self.count_label = QLabel()
         clear = QPushButton("Clear selection")
         clear.clicked.connect(self.items.clearSelection)
         review = QPushButton("Review selection…")
         review.clicked.connect(self._review_selection)
         row = QHBoxLayout()
-        row.addWidget(self.count, 1)
+        row.addWidget(self.count_label, 1)
         row.addWidget(clear)
         row.addWidget(review)
         layout = QVBoxLayout(self)
@@ -72,7 +72,7 @@ class ProteinSelection(QWidget):
 
     def _update_count(self):
         self._selected_count = len(self.selectedItems())
-        self.count.setText(f"{self._selected_count} selected / {self.items.count()} available")
+        self.count_label.setText(f"{self._selected_count} selected / {self.items.count()} available")
 
     def selectedItems(self):
         return [item for index in range(self.items.count()) if (item := self.items.item(index)).isSelected()]
@@ -125,7 +125,7 @@ class ProteinSelection(QWidget):
         self.items.addItem(item)
         terms = self.search.text().casefold().split()
         item.setHidden(not all(term in item.text().casefold() for term in terms))
-        self.count.setText(f"{self._selected_count} selected / {self.items.count()} available")
+        self.count_label.setText(f"{self._selected_count} selected / {self.items.count()} available")
 
     def clear(self):
         self.items.clear()

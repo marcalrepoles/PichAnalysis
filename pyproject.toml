@@ -28,5 +28,8 @@ where = ["src"]
 [tool.setuptools.dynamic]
 version = {attr = "pichanalysis.version.__version__"}
 
+[tool.setuptools.package-data]
+"pichanalysis.ui" = ["icons/*.svg", "icons/LICENSE", "icons/SOURCE.txt"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

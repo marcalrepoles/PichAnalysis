@@ -1,7 +1,9 @@
 from __future__ import annotations
-from .compact_controls import ActionBar, CurrentTabWidget
+from .compact_controls import ActionBar
+from .analysis_navigation import AnalysisDestination, AnalysisNavigator
 
 from typing import Any
+from urllib.parse import quote
 
 from PySide6.QtCore import QSettings, Signal
 from PySide6.QtWidgets import (
@@ -106,6 +108,9 @@ class AnalysesPage(QWidget):
         layout.addWidget(self.run_button)
         layout.addWidget(self.progress)
         layout.addWidget(self.summary)
+        self.mapping_target_hint = QLabel()
+        self.mapping_target_hint.setWordWrap(True)
+        layout.addWidget(self.mapping_target_hint)
         layout.addWidget(result_tabs, 1)
         layout.addLayout(actions)
         self.organism.currentIndexChanged.connect(self._organism_mode)
@@ -154,29 +159,45 @@ class AnalysesPage(QWidget):
             attach_protein_explorer_action(page,module_id,self.open_protein_explorer)
         for panel in self.experiment_comparison_page.functional.panels.values():
             attach_protein_explorer_action(panel,"functional_comparison",self.open_protein_explorer)
-        module_tabs = CurrentTabWidget()
-        self.module_tabs = module_tabs
-        module_tabs.addTab(mapping_page, "Identification and Annotation")
-        module_tabs.addTab(self.presence_page, "Presence / absence")
-        module_tabs.addTab(self.go_page, "Gene Ontology")
-        module_tabs.addTab(self.kegg_page, "KEGG Pathways")
-        module_tabs.addTab(self.reactome_page, "Reactome")
-        module_tabs.addTab(self.mitocarta_page, "MitoCarta")
+        self.mapping_page = mapping_page
+        experiment = self.experiment_comparison_page
+        self._experiment_tab = experiment.tabs.currentWidget()
+        experiment.tabs.currentChanged.connect(self._remember_experiment_tab)
+        destination = AnalysisDestination
+        self.module_tabs = AnalysisNavigator((
+            ("Experimental analyses", (
+                destination("Identification and Annotation", "Resolve identifiers and build the protein catalog.", "fingerprint", mapping_page),
+                destination("Proteomics QC", "Inspect sample quality, detection and missing data.", "chart-no-axes-combined", self.proteomics_qc_page),
+                destination("Presence / absence", "Compare reproducible protein detection across conditions.", "list-checks", self.presence_page),
+                destination("Differential Analysis", "Prepare data and test changes in protein abundance.", "chart-scatter", self.differential_analysis_page),
+            )),
+            ("Functional analyses", (
+                destination("Gene Ontology", "Explore functions, processes and cellular components.", "network", self.go_page),
+                destination("KEGG Pathways", "Test pathway representation and inspect pathway maps.", "workflow", self.kegg_page),
+                destination("Reactome", "Explore pathway membership, enrichment and diagrams.", "route", self.reactome_page),
+                destination("MitoCarta", "Explore mitochondrial genes, compartments and MitoPathways.", "database", self.mitocarta_page),
+                destination("mtDNA Evidence", "Inspect curated evidence related to mitochondrial DNA.", "dna", self.mtdna_page),
+                destination("InterPro / Pfam", "Explore protein families, domains and architectures.", "layers", self.interpro_pfam_page),
+                destination("STRING", "Build a network of protein associations.", "share-2", self.string_page),
+                destination("Complexes", "Inspect coverage and enrichment of curated complexes.", "boxes", self.complex_page),
+                destination("Preranked GSEA", "Test gene-set enrichment along a ranked list.", "chart-no-axes-combined", self.gsea_page),
+            )),
+            ("Comparisons", (
+                destination("Experiment Comparison", "Compare results across independent experiments.", "git-compare", experiment, self._restore_experiment_tab),
+                destination("Functional comparison", "Compare frozen results from functional analyses.", "git-merge", experiment,
+                            lambda: experiment.tabs.setCurrentWidget(experiment.functional)),
+            )),
+            ("Result exploration", (
+                destination("Cross-module Explorer", "Find related records across saved analyses.", "panels-top-left", self.cross_module_explorer),
+                destination("Biological Context", "Explore biological evidence for a selected result.", "scan-line", self.biological_context_page),
+            )),
+        ))
+        self._navigation_scope = None
         self.mitocarta_page.protein_requested.connect(
-            lambda record,metadata:self.open_protein_explorer("mitocarta",str(metadata.get("run_id","")),record,metadata))
-        module_tabs.addTab(self.interpro_pfam_page, "InterPro / Pfam")
-        module_tabs.addTab(self.string_page, "STRING")
-        module_tabs.addTab(self.complex_page, "Complexes")
-        module_tabs.addTab(self.mtdna_page, "mtDNA Evidence")
-        module_tabs.addTab(self.proteomics_qc_page, "Proteomics QC")
-        module_tabs.addTab(self.differential_analysis_page, "Differential Analysis")
-        module_tabs.addTab(self.gsea_page, "Preranked GSEA")
-        module_tabs.addTab(self.cross_module_explorer, "Cross-module Explorer")
-        module_tabs.addTab(self.biological_context_page, "Biological Context")
-        module_tabs.addTab(self.experiment_comparison_page, "Experiment Comparison")
+            lambda record, metadata: self.open_protein_explorer("mitocarta", str(metadata.get("run_id", "")), record, metadata))
         outer_layout = QVBoxLayout(self)
-        outer_layout.addWidget(module_tabs)
-        module_tabs.currentChanged.connect(self._save_current_module)
+        outer_layout.addWidget(self.module_tabs)
+        self.module_tabs.destination_changed.connect(self._save_current_module)
         for module,name,combo in self._history_controls():
             combo.activated.connect(lambda index,m=module,n=name,c=combo:self._save_run(m,n,c,index))
         experiment=self.experiment_comparison_page
@@ -242,17 +263,24 @@ class AnalysesPage(QWidget):
             if index>=0:
                 combo.setCurrentIndex(index)
 
-    def _module_preference_key(self):
-        if not self.project:
-            return None
-        identity = self.project.config.get("experiment", {}).get("id")
-        return f"analysis_session/{identity}/module" if identity else None
+    def _remember_experiment_tab(self, index):
+        experiment = self.experiment_comparison_page
+        page = experiment.tabs.widget(index)
+        if page is not None and page is not experiment.functional:
+            self._experiment_tab = page
 
-    def _save_current_module(self,index):
+    def _restore_experiment_tab(self):
+        self.experiment_comparison_page.tabs.setCurrentWidget(self._experiment_tab)
+
+    def _module_preference_key(self):
+        if self._navigation_scope is None:
+            return None
+        return "analysis_navigation/" + "/".join(quote(str(value), safe="") for value in self._navigation_scope)
+
+    def _save_current_module(self, label):
         key = self._module_preference_key()
-        if key and index >= 0:
-            settings = QSettings("PichAnalysis", "PichAnalysis")
-            settings.setValue(key, self.module_tabs.tabText(index))
+        if key:
+            QSettings("PichAnalysis", "PichAnalysis").setValue(key, label)
 
     def explore_context(self, module_id: str, run_id: str, feature_id: str) -> None:
         self.module_tabs.setCurrentWidget(self.cross_module_explorer)
@@ -398,7 +426,7 @@ class AnalysesPage(QWidget):
                 if str(outputs.metadata.get("run_id")) != str(run_id):
                     raise FileNotFoundError("Historical mapping data are not available for safe cross-module resolution.")
                 self.show_outputs(outputs)
-                self.module_tabs.setCurrentIndex(0)
+                self.module_tabs.setCurrentWidget(self.mapping_page)
                 self.mapping_target_hint.setText(f"Loaded run: {run_id} | Target: {target_identity}")
             except (OSError, RuntimeError) as error:
                 self.cross_module_explorer.status.setText(str(error))
@@ -443,13 +471,12 @@ class AnalysesPage(QWidget):
         if page is None:
             self.cross_module_explorer.status.setText(f"No analysis page for {module_id}.")
             return
-        previous_page = self.module_tabs.currentWidget()
-        self.module_tabs.setCurrentWidget(page)
+        self.module_tabs.stack.setCurrentWidget(page)
         try:
             adapter = default_registry().get(module_id)
             open_persisted_target(self.project, adapter, page, run_id, target_identity, source_row=source_row)
         except (OSError, KeyError, RuntimeError, ValueError) as error:
-            self.module_tabs.setCurrentWidget(previous_page)
+            self.module_tabs.restore_current()
             self.cross_module_explorer.status.setText(f"Could not open {module_id} run {run_id}: {error}")
             return
         self.module_tabs.setCurrentWidget(page)
@@ -468,7 +495,15 @@ class AnalysesPage(QWidget):
             self.organism_requested.emit(*selected)
 
     def set_project(self, project: Project | None) -> None:
+        config = project.config if project else {}
+        inputs = config.get("input", {})
+        scope = ((project.root, config.get("experiment", {}).get("id"),
+                  inputs.get("dataset_id") or inputs.get("processed_file")) if project else None)
+        changed = scope != self._navigation_scope
+        self._navigation_scope = scope
         self.project = project
+        if changed:
+            self._clear_project_results()
         self.presence_page.set_project(project)
         self.go_page.set_project(project)
         self.kegg_page.set_project(project)
@@ -486,6 +521,7 @@ class AnalysesPage(QWidget):
         self.experiment_comparison_page.set_project(project)
         if project is None:
             self.run_button.setEnabled(False)
+            self.module_tabs.reset()
             return
         current = get_organism(project)
         if current:
@@ -503,14 +539,31 @@ class AnalysesPage(QWidget):
         state = mapping_readiness(project)
         self.readiness.setText(state.reason)
         self.run_button.setEnabled(state.ready)
-        key = self._module_preference_key()
-        if key:
+        if changed:
+            key = self._module_preference_key()
             settings = QSettings("PichAnalysis", "PichAnalysis")
             label = settings.value(key, "", type=str)
-            for index in range(self.module_tabs.count()):
-                if self.module_tabs.tabText(index) == label:
-                    self.module_tabs.setCurrentIndex(index)
-                    break
+            self.module_tabs.reset(label)
+
+    def _clear_project_results(self):
+        self.mapping_outputs = None
+        self.preview.setRowCount(0)
+        self.detail.clear()
+        self.mapping_target_hint.clear()
+        self.summary.setText("No results available.")
+        for button in (self.export_table, self.export_workbook, self.open_results,
+                       self.explore_mapping, self.mapping_biological_context, self.mapping_protein_explorer):
+            button.setEnabled(False)
+        self.presence_page.clear_results()
+        self.go_page.clear_results()
+        self.interpro_pfam_page.clear_results()
+        self.mtdna_page.clear_results()
+        self.gsea_page.clear_results()
+        self.experiment_comparison_page.clear_results()
+        for destination in self.module_tabs.destinations.values():
+            hint = getattr(destination.page, "cross_module_target_hint", None)
+            if hint is not None:
+                hint.clear()
 
     def set_running(self, running: bool) -> None:
         self.progress.setVisible(running)

@@ -14,6 +14,7 @@ if release_notes.is_file():
     datas.append((str(release_notes), "docs/releases"))
 datas += [(str(ROOT / "THIRD_PARTY_NOTICES.txt"), ".")]
 datas += [(str(ROOT / name), "branding") for name in ("icon.ico", "splash.png")]
+datas.append((str(ROOT / "src/pichanalysis/ui/icons"), "pichanalysis/ui/icons"))
 
 a = Analysis([str(ROOT / "packaging" / "windows" / "launcher.py")],
     pathex=[str(ROOT / "src")], binaries=[], datas=datas, hiddenimports=[],

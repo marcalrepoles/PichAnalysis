@@ -21,6 +21,7 @@ if release_notes.is_file():
     datas.append((str(release_notes), "docs/releases"))
 datas += [(str(ROOT / "THIRD_PARTY_NOTICES.txt"), ".")]
 datas += [(str(ROOT / name), "branding") for name in ("icon.ico", "splash.png")]
+datas.append((str(ROOT / "src/pichanalysis/ui/icons"), "pichanalysis/ui/icons"))
 
 version_info = VSVersionInfo(
     ffi=FixedFileInfo(filevers=parts, prodvers=parts, mask=0x3F, flags=0, OS=0x40004, fileType=1, subtype=0),

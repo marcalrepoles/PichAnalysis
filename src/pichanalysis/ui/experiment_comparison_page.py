@@ -527,6 +527,16 @@ class ExperimentComparisonPage(QWidget):
         layout.addWidget(second)
         return widget
 
+    def clear_results(self):
+        self.loaded = None
+        for view in self.views.values():
+            view.set_frame(pd.DataFrame())
+        for button in self.matrix_buttons.values():
+            button.setText("—")
+        self.graph_choice.clear()
+        self.graph.setText("No graph available.")
+        self.tabs.setCurrentIndex(0)
+
     def set_project(self, project):
         self.project = project
         self.loaded = None

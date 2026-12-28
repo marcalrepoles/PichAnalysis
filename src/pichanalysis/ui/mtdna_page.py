@@ -152,6 +152,18 @@ class MtdnaPage(QWidget):
         for i, values in enumerate(frame.itertuples(index=False,name=None)):
             for j, value in enumerate(values):table.setItem(i,j,QTableWidgetItem("" if pd.isna(value) else str(value)))
 
+    def clear_results(self):
+        self.outputs = None
+        self._frames.clear()
+        for table in (*self.tables.values(), self.entity_detail, self.category_entities):
+            table.setRowCount(0)
+        self.graph_choice.clear()
+        self.graph_preview.setText("No graphs are available for this run.")
+        self.entity_title.setText("Select an entity to inspect independent evidence records.")
+        self.category_status.setText("Select a category to see target entities.")
+        self.enrichment_status.clear()
+        self.history_status.clear()
+
     def set_project(self, project):
         self.project = project;self.outputs=None;self._frames.clear()
         self._populate_targets();self.refresh_readiness();self._refresh_history()
